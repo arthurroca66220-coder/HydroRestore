@@ -1,13 +1,15 @@
-streamlit>=1.49,<2
-numpy>=1.26,<3
-pandas>=2.2,<4
-scipy>=1.12,<2
-plotly>=5.24,<7
-requests>=2.31,<3
-matplotlib>=3.8,<4
-openpyxl>=3.1,<4
-
-pyproj>=3.6,<4
-folium>=0.20,<1
-streamlit-folium>=0.25,<1
-shapely>=2,<3
+# Versions directes installées lors du run GitHub Actions 47883980817 (Python 3.12).
+# La V31 doit encore passer la recette avec cet environnement avant publication.
+streamlit==1.68.0
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+plotly==6.9.0
+requests==2.34.2
+matplotlib==3.11.2
+openpyxl==3.1.5
+pyproj==3.8.0
+folium==0.20.0
+streamlit-folium==0.28.1
+shapely==2.2.0
+pillow==13.0.0

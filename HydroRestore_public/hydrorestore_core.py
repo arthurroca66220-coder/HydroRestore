@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '29.1'
+VERSION = '31.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -912,7 +912,20 @@ def workspace_bytes(p,state):
     assessment=state.get('config28saved')
     if tr and assessment and assessment[0]==reach_geometry_id(tr):archive['evaluation28']=config28(assessment[1])
     if state.get('network29') is not None:archive['network29']=validate29(state['network29'])
-    return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
+    if tr:
+        gid=reach_geometry_id(tr);pending={}
+        for key in ('config17saved','config28saved','config18saved','config27saved','annex26saved','reference19saved'):
+            value=state.get(key)
+            if value and value[0]!=gid:
+                payload=list(value[1:])
+                if key in ('config18saved','reference19saved'):payload[0]=payload[0].to_dict('records')
+                pending[key]={'geometry':str(value[0]),'values':payload}
+        if pending:archive['revalidation31']=pending
+        undo=state.get('morph25undo')
+        if undo and undo[0]==gid:
+            archive['revision31']={'geometry':gid,'previous':troncon_pack(undo[1]),'journal':undo[2][1] if undo[2] else None}
+    raw=json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
+    return raw
 
 
 def read_workspace(raw):
@@ -971,6 +984,33 @@ def read_workspace(raw):
         if 'troncon11' not in state:raise ValueError('Évaluation V28 sans tronçon.')
         state['config28saved']=(reach_geometry_id(state['troncon11']),config28(data['evaluation28']))
     if 'network29' in data:state['network29']=validate29(data['network29'])
+    if 'revalidation31' in data or 'revision31' in data:
+        if 'troncon11' not in state:raise ValueError('Historique sans tronçon.')
+        tr=state['troncon11'];gid=reach_geometry_id(tr)
+        pending=data.get('revalidation31',{})
+        if not isinstance(pending,dict):raise ValueError('Réglages en attente invalides.')
+        for key,item in pending.items():
+            if key not in ('config17saved','config28saved','config18saved','config27saved','annex26saved','reference19saved'):raise ValueError('Type de réglage en attente inconnu.')
+            old=item['geometry'];values=item['values']
+            if not isinstance(old,str) or not old or len(old)>128 or old==gid or key in state:raise ValueError('Empreinte de réglage en attente invalide.')
+            count=2 if key in ('config18saved','reference19saved') else 1
+            if not isinstance(values,list) or len(values)!=count:raise ValueError('Format de réglage en attente invalide.')
+            if key=='config17saved' and isinstance(data.get('revision31'),dict):
+                previous=troncon_unpack(data['revision31']['previous'])
+                if reach_geometry_id(previous)==old:values[0]=config17(previous['sections'],values[0])
+            if key=='config28saved':values[0]=config28(values[0])
+            elif key in ('config18saved','reference19saved'):values[0]=pd.DataFrame(values[0])
+            elif not isinstance(values[0],dict):raise ValueError('Réglage en attente invalide.')
+            state[key]=(old,*values)
+        if 'revision31' in data:
+            u=data['revision31'];previous=troncon_unpack(u['previous']);prior=u.get('journal')
+            if u['geometry']!=gid or [(s['section'],s['pk_m'],s['avant']) for s in previous['sections']]!=[(s['section'],s['pk_m'],s['avant']) for s in tr['sections']]:raise ValueError('Révision morphologique incompatible.')
+            if prior is not None:
+                # Reuse the journal reader on an isolated archive; no recursive history.
+                isolated={'schema':2,'project':data['project'],'troncon11':u['previous'],'morphologie25':prior}
+                _,previous_state=read_workspace(json.dumps(isolated).encode())
+                prior=previous_state['morph25journal']
+            state['morph25undo']=(gid,previous,prior)
     return p,state
 
 
@@ -1044,7 +1084,7 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
     with PdfPages(buf, metadata={'Title': 'FluvioRestore – Diagnostic exploratoire', 'Subject': 'Restauration écologique et hydromorphologique des cours d’eau', 'Creator': 'FluvioRestore V'+VERSION}) as pdf:
         f=Figure(figsize=(8.27,11.69)); ax=f.add_axes([.09,.08,.82,.84]); ax.axis('off')
         logo_ax=f.add_axes([.09,.936,.40,.047]);logo_ax.imshow(brand_image21('logo'));logo_ax.set_anchor('W');logo_ax.axis('off')
-        f.text(.09,.909,'Diagnostic exploratoire',fontsize=18,color='#06464B',weight='bold')
+        f.text(.09,.909,'Diagnostic exploratoire · section locale',fontsize=18,color='#06464B',weight='bold')
         f.text(.09,.880,p['nom'][:90],fontsize=11); f.text(.09,.854,f"Version {VERSION}  •  Q = {p['Q']:.3g} m³/s  •  D50 = {p['d50']:.3g} mm  •  Shields = {p['tc']:.3g}",fontsize=9)
         a,b=p['avant'],p['apres']; y=.83
         for name,s in [('Avant',a),('Après',b)]:
@@ -1059,6 +1099,7 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
         f.text(.09,.20,'Limites et conditions d’interprétation',fontsize=11,weight='bold',color='#123c43')
         f.text(.09,.18,'\n'.join(textwrap.wrap(LIMITS+' Connectivité latérale locale seulement ; aucune validation terrain indépendante.',100)),fontsize=8,va='top',linespacing=1.5)
         pdf.savefig(f)
+        if state is not None: report_provenance31(pdf,p,state)
         if hyd is not None or aligned: report_extra_pages(pdf,p,hyd,source,aligned)
         if science: report_science10(pdf,science)
         if state is not None:
@@ -1675,7 +1716,7 @@ def report_science10(pdf,science):
     if 'mc' in science:
         settings,out=science['mc'];rough,slope,grain,n,seed=settings;summary=mc_summary(out);f=Figure(figsize=(8.27,11.69));f.text(.09,.94,'Incertitudes conditionnelles',fontsize=18,weight='bold',color='#123c43');f.text(.09,.89,f'{int(out.Commun.sum())}/{n} tirages communs | Graine {seed}',fontsize=10);f.text(.09,.86,f'Rugosités ±{rough} % · pente ±{slope} % · D50 ±{grain} %',fontsize=10)
         ax=f.add_axes([.16,.49,.70,.28]);metric='Vitesse moyenne (m/s)';c=out[out.Commun]
-        if len(c):ax.boxplot([c['Avant | '+metric],c['Après | '+metric]],labels=['Avant','Après']);ax.set_ylabel(metric);ax.grid(axis='y',alpha=.2)
+        if len(c):ax.boxplot([c['Avant | '+metric],c['Après | '+metric]]);ax.set_xticks([1,2],['Avant','Après']);ax.set_ylabel(metric);ax.grid(axis='y',alpha=.2)
         else:ax.text(.5,.5,'Aucun tirage commun valide',ha='center',transform=ax.transAxes)
         ax=f.add_axes([.09,.20,.82,.19]);ax.axis('off');sub=summary[(summary.Indicateur.isin([metric,'Hauteur max (m)','Shields / seuil'])) & (summary.Scénario=='Écart après − avant')];t=ax.table(cellText=[[row.Indicateur,f'{row.P05:.3f}',f'{row.Médiane:.3f}',f'{row.P95:.3f}'] for row in sub.itertuples()],colLabels=['Écart après − avant','P05','Médiane','P95'],cellLoc='center',colWidths=[.49,.17,.17,.17],loc='center');t.auto_set_font_size(False);t.set_fontsize(9);t.scale(1,1.6);f.text(.09,.14,'Dispersion sous hypothèses uniformes appariées, non intervalle de confiance.',fontsize=9);pdf.savefig(f)
 
@@ -1683,7 +1724,7 @@ def report_science10(pdf,science):
 def export_zip10(p,state,df,hyd=None,source='',aligned=False):
     science=current_science(p,state);buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr('projet.json',workspace_bytes(p,state));z.writestr('diagnostic.csv',df.to_csv(sep=';'));z.writestr('diagnostic.xlsx',excel_export(p,df));z.writestr('profils.png',png_profile(p['avant'],p['apres']));z.writestr('rapport.pdf',report_pdf(p,df,hyd,source,aligned,science,state));z.writestr('controle_qualite.csv',quality14(p,state).to_csv(index=False,sep=';'))
+        z.writestr('provenance.json',json.dumps(provenance31(p,state),ensure_ascii=False,indent=2));z.writestr('projet.json',workspace_bytes(p,state));z.writestr('diagnostic.csv',df.to_csv(sep=';'));z.writestr('diagnostic.xlsx',excel_export(p,df));z.writestr('profils.png',png_profile(p['avant'],p['apres']));z.writestr('rapport.pdf',report_pdf(p,df,hyd,source,aligned,science,state));z.writestr('controle_qualite.csv',quality14(p,state).to_csv(index=False,sep=';'))
         if hyd is not None:z.writestr('hydrologie/chronique.csv',hyd.to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_annuel.csv',period_stats(hyd).to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_mensuel.csv',period_stats(hyd,True).to_csv(index=False,sep=';'));z.writestr('hydrologie/episodes.csv',episodes(hyd).to_csv(index=False,sep=';'))
         if 'mc' in science:z.writestr('incertitudes/tirages.csv',science['mc'][1].to_csv(index=False,sep=';'));z.writestr('incertitudes/quantiles.csv',mc_summary(science['mc'][1]).to_csv(index=False,sep=';'))
         if 'cal' in science:z.writestr('calage/erreurs.csv',science['cal'][3].to_csv(index=False,sep=';'));z.writestr('calage/predictions.csv',science['cal'][4].to_csv(index=False,sep=';'))
@@ -1705,8 +1746,8 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
                 results,count=gis_results(state['gis15'],p,state)
                 if count:z.writestr('sig/resultats.geojson',results)
             except (ValueError,TypeError,KeyError):pass
-        advanced=state.get('result17');tr=state.get('troncon11')
-        if advanced and tr and advanced[0]==signature17(tr,p,advanced[1]):
+        tr=state.get('troncon11');advanced=current17(tr,p,state)
+        if advanced:
             z.writestr('hydraulique_v17/lignes_eau.csv',advanced[2].to_csv(index=False,sep=';'));z.writestr('hydraulique_v17/hypotheses.json',json.dumps(advanced[1],ensure_ascii=False,indent=2));z.writestr('hydraulique_v17/LIRE.txt',LIMITS17)
         sed=sed18_current(tr,p,state)
         if sed:
@@ -2070,14 +2111,22 @@ def troncon_page(st,p,rev):
         st.dataframe(pd.DataFrame({'Colonne':TR_COLS,'Unité / définition':['Identifiant unique par PK','Distance longitudinale (m)','avant ou apres','Distance transversale (m)','Altitude (m)','Limite gauche (m)','Limite droite (m)','Manning chenal','Manning gauche','Manning droite','m/m','1 : exclure les dépressions isolées ; 0 : inclure']}),hide_index=True,width='stretch')
         st.download_button('Télécharger le modèle CSV fictif complet',troncon_frame(demo_troncon()).to_csv(index=False),'modele_troncon.csv','text/csv')
         file=guarded_upload16(st,'Importer le CSV du tronçon',type='csv',key='tr11file'+str(rev))
+        provenance=st.selectbox('Nature des données importées',['Non vérifiées','Fictives / estimées','Levé déclaré (non vérifié)'],key='tr31source')
+        st.caption('Le réimport remplace les profils du tronçon, retire le lien SIG et nécessite de confirmer à nouveau le référentiel. Sauvegardez le projet si nécessaire.')
         c1,c2=st.columns(2)
         if c1.button('Charger le CSV',disabled=file is None,key='tr11load'):
             try:
-                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=file.name[:200],reference='',aligned=False);state.pop('gis15',None);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
+                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=(provenance+' · '+file.name)[:200],reference='',aligned=False);state.pop('gis15',None);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
             except Exception as e:st.error('Import refusé : '+str(e))
         if c2.button('Recharger la démonstration',key='tr11demo'):
             state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True);state.pop('gis15',None);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
     st.caption('Source : '+data['source'])
+    with st.expander('Contrôle des PK et pentes entre sections'):
+        checks=[]
+        for left,right in zip(sections,sections[1:]):
+            distance=right['pk_m']-left['pk_m']
+            checks.append({'Bief':left['section']+' → '+right['section'],'Distance (m)':distance,**{('Pente de fond '+label+' (m/m)'):(min(left[w].z)-min(right[w].z))/distance for w,label in [('avant','avant'),('apres','après')]}})
+        st.dataframe(pd.DataFrame(checks),hide_index=True,width='stretch');st.caption('Pentes géométriques calculées entre minima, distinctes des pentes locales déclarées. Une contre-pente peut être réelle ; contrôler les levés et le repère.')
     with st.form('tr11ref'+str(rev)):
         ref=st.text_input('Référentiel vertical / repères des profils',value=data['reference'],max_chars=200)
         aligned=st.checkbox('Je confirme les repères x et z communs avant/après et les cotes z communes à toutes les sections',value=data['aligned'])
@@ -2735,6 +2784,10 @@ def quality14(p,state):
         d,source,start,end=raw;expected=(pd.Timestamp(end)-pd.Timestamp(start)).days+1;observed=int(d.date.nunique());add('Chronique hydrologique','OK' if observed==expected else 'À vérifier',f'{observed}/{expected} jours observés ; {source}.')
     else:add('Chronique hydrologique','Non renseigné','Aucune chronique chargée.')
     if tr:
+        gid=reach_geometry_id(tr)
+        for key,label in [('config17saved','Hydraulique avancée'),('config18saved','Granulométrie V18'),('annex26saved','Annexe'),('config27saved','Bilan solide'),('config28saved','Objectifs')]:
+            saved=state.get(key)
+            if saved and saved[0]!=gid:add(label+' — réglages','À revalider','Réglages antérieurs conservés mais incompatibles avec la révision actuelle.')
         for key,fn,label in [('annex26result',annex26_current,'Reconnexion V26'),('result27',current27,'Bilan sédimentaire V27'),('result28',current28,'Évaluation V28')]:
             valid=fn(state);add(label,'OK' if valid else ('À recalculer' if state.get(key) else 'À calculer'),'Résultat compatible ; interprétation exploratoire.' if valid else 'Aucun résultat actuel compatible.')
     add('Validation indépendante','À documenter','Les tests numériques et les mesures de démonstration ne constituent pas une validation terrain.')
@@ -3031,7 +3084,8 @@ def v15_tests():
 UPLOAD_LIMIT16=12_000_000
 
 def guarded_upload16(st,label,*args,**kwargs):
-    f=st.file_uploader(label,*args,**kwargs)
+    kwargs.setdefault('help','Limite métier : 12 000 000 octets (12 Mo), même si le transport Streamlit annonce une capacité supérieure.')
+    f=st.file_uploader(label+' · 12 Mo max.',*args,**kwargs)
     if f is not None and f.size>UPLOAD_LIMIT16:
         st.error('Fichier trop volumineux : 12 Mo maximum avant analyse.')
         return None
@@ -3418,9 +3472,12 @@ def sed18_section(s,h,Q,zones,factor,weighted,grain,ranges):
 
 
 def current17(data,p,state):
-    saved=state.get('result17')
-    try:return saved if data and saved and saved[0]==signature17(data,p,saved[1]) else None
-    except (ValueError,TypeError,KeyError):return None
+    saved=state.get('result17');cfg=state.get('config17saved')
+    try:
+        if not data or not saved:return None
+        if cfg and (cfg[0]!=reach_geometry_id(data) or saved[0]!=signature17(data,p,config17(data['sections'],cfg[1]))):return None
+        return saved if saved[0]==signature17(data,p,saved[1]) else None
+    except (ValueError,TypeError,KeyError,AttributeError):return None
 
 
 def sed18_signature(data,p,advanced,grains,ranges):
@@ -4036,12 +4093,17 @@ def corridor24(axis, sections, which, positions, fwd, stage=None, resolution=100
     return dict(vertices=np.asarray(vertices,float),faces=np.asarray(faces,int),water=np.asarray(water,float).reshape(-1,3),waterfaces=np.asarray(waterfaces,int).reshape(-1,3),lines=lines,edges=edge_lines,area=float(union.area),length=float(pk[-1]-pk[0]))
 
 
-def build24(tr,geo,design=None,Q=None,stage=None,settings=None,resolution=100):
+def build24(tr,geo,design=None,Q=None,stage=None,settings=None,resolution=100,use_boundary=False):
     geo,r,m=geometry24_inputs(tr,geo,design);_,_,fwd,_=gis_projection(geo['axis']);hyd=None
-    if stage is not None:
+    if stage is not None or use_boundary:
         if Q is None:raise ValueError('Débit nécessaire pour les surfaces d’eau.')
-        hyd=design23_hydraulic(tr,m,Q,stage,settings)
-        if not hyd['État'].eq('OK').all():raise ValueError('Certaines sections hydrauliques ne sont pas résolues. Modifier la condition aval ou afficher le terrain seul.')
+        if use_boundary:
+            cfg=config17(tr['sections'],settings or {})
+            hyd=pd.concat([profile17(m['before'],'avant',Q,cfg),profile17(m['after'],'apres',Q,cfg)],ignore_index=True)
+        else:hyd=design23_hydraulic(tr,m,Q,stage,settings)
+        if not hyd['État'].eq('OK').all():
+            errors=hyd.loc[hyd['État']!='OK',['Section','Scénario','État']]
+            raise ValueError('Hydraulique non résolue : '+' ; '.join(' / '.join(map(str,row)) for row in errors.head(4).itertuples(index=False,name=None))+'. Afficher le terrain seul ou revoir la condition aval.')
     meshes=[]
     for key,label,axis in [('avant','Avant',r['base']),('apres','Après',r['axis'])]:
         levels=None if hyd is None else hyd[hyd['Scénario']==label].set_index('Section')['Cote eau (m)'].to_dict()
@@ -4089,15 +4151,15 @@ def v24_tests():
 def all_tests24():return pd.concat([all_tests23(),v24_tests()],ignore_index=True)
 
 
-def mesh24_signature(tr,geo,design,Q,stage,settings,resolution):
-    return hashlib.sha256(json.dumps([reach_geometry_id(tr),bool(tr.get('aligned')),tr.get('reference'),geo,design,float(Q),stage,settings,int(resolution)],sort_keys=True,allow_nan=False).encode()).hexdigest()
+def mesh24_signature(tr,geo,design,Q,stage,settings,resolution,use_boundary=False):
+    return hashlib.sha256(json.dumps([reach_geometry_id(tr),bool(tr.get('aligned')),tr.get('reference'),geo,design,float(Q),stage,settings,int(resolution),bool(use_boundary)],sort_keys=True,allow_nan=False).encode()).hexdigest()
 
 
-def mesh24_export(meshes,hyd,geo,design,Q,stage,settings,resolution):
+def mesh24_export(meshes,hyd,geo,design,Q,stage,settings,resolution,use_boundary=False):
     """Export des sommets et faces (indices 0-based), coordonnées métriques du repère local."""
     _,_,fwd,_=gis_projection(geo['axis']);buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-        meta=dict(version=VERSION,projection_wkt=fwd.target_crs.to_wkt(),origin='Projection azimutale équidistante centrée sur l’axe initial',index_faces=0,Q_amont_m3s=Q,cote_aval_m=stage,reglages=settings,resolution=resolution,source_axe=geo.get('source'),axe_fictif=geo.get('fictif'),limites=LIMITS24)
+        meta=dict(version=VERSION,projection_wkt=fwd.target_crs.to_wkt(),origin='Projection azimutale équidistante centrée sur l’axe initial',index_faces=0,Q_amont_m3s=Q,cote_aval_m=stage,condition_aval=(settings.get("mode","normal") if use_boundary else "cote imposée" if stage is not None else "terrain seul"),reglages=settings,resolution=resolution,source_axe=geo.get('source'),axe_fictif=geo.get('fictif'),limites=LIMITS24)
         z.writestr('metadata.json',json.dumps(meta,ensure_ascii=False,indent=2,allow_nan=False));z.writestr('LIRE.txt',LIMITS24+'\nIndices des faces à partir de zéro, unités m. Les deux maillages ne représentent pas le terrain hors du corridor.')
         if design:z.writestr('axes.geojson',design23_geojson(geo,design))
         for label,m in zip(('avant','apres'),meshes):
@@ -4648,7 +4710,7 @@ def run28(state,record):
 
 def current28(state):
     v=state.get('result28');r=state.get('config28saved');tr=state.get('troncon11')
-    try:return v if v and r and tr and r[0]==reach_geometry_id(tr) and v[0]==signature28(state,r[1]) else None
+    try:return v if v and r and tr and r[0]==reach_geometry_id(tr) and (not state.get('project6') or np.isclose(float(r[1]['q']),float(state['project6']['Q']),rtol=0,atol=1e-10)) and v[0]==signature28(state,r[1]) else None
     except (ValueError,KeyError,TypeError):return None
 
 
@@ -5038,3 +5100,173 @@ def v291_tests():
     return pd.DataFrame(rows)
 
 def all_tests291():return pd.concat([all_tests29(),v291_tests()],ignore_index=True)
+
+
+# V29.2 — un clic pour recalculer une simulation après restauration.
+def simple_config292(cfg):
+    """Only geometry-independent settings may be carried forward automatically."""
+    return (cfg.get('mode')=='normal'
+            and not any(float(v[0])!=0 for v in cfg.get('inflows',{}).values())
+            and not any(len(v) for v in cfg.get('zones',{}).values()))
+
+
+def refresh_simple292(state):
+    tr=state.get('troncon11');saved=state.get('config17saved')
+    if not tr:return False
+    gid=reach_geometry_id(tr)
+    obj=state.get('config28saved')
+    if obj and obj[0]!=gid:state['config28saved']=(gid,config28(obj[1]))
+    if not saved or saved[0]==gid:return False
+    try:
+        if not simple_config292(saved[1]):return False
+        # Zero lateral inputs need no section bindings. Dormant rating has no effect.
+        cfg=config17(tr['sections'],dict(saved[1],inflows={},zones={}))
+    except (ValueError,TypeError,KeyError,IndexError,AttributeError):return False
+    state['config17saved']=(gid,cfg)
+    morph25_invalidate(state)
+    return True
+
+
+def calculate292(state,choice='current'):
+    """Validate settings, run and commit results together; never silently drop advanced settings."""
+    if choice not in ('current','normal','reuse'):raise ValueError('Choix hydraulique inconnu.')
+    tr=state.get('troncon11')
+    if not tr:raise ValueError('Créer ou importer un tronçon avant le calcul.')
+    draft=dict(state);gid=reach_geometry_id(tr);saved=draft.get('config17saved')
+    if choice=='normal':
+        draft['config17saved']=(gid,config17(tr['sections'],{'mode':'normal'}))
+    elif choice=='reuse':
+        if not saved:raise ValueError('Aucun réglage précédent à réutiliser.')
+        draft['config17saved']=(gid,config17(tr['sections'],saved[1]))
+    else:
+        refresh_simple292(draft)
+    if choice in ('normal','reuse') and draft.get('config17saved')!=saved:
+        morph25_invalidate(draft)
+    # The evaluation targets are independent of topography and remain explicitly editable.
+    old=draft.get('config28saved')
+    if old:draft['config28saved']=(gid,config28(dict(old[1],q=draft['project6']['Q'])))
+    result=quick291(draft)
+    # Discard dependent results only if their hydraulic signature no longer matches.
+    for key in ('result18','result19','annex26result','result27','report20','zip20','mesh24result','mesh24download','hyd23result'):
+        if key not in draft:state.pop(key,None)
+    for key in ('config17saved','result17','config28saved','result28'):
+        if key in draft:state[key]=draft[key]
+        else:state.pop(key,None)
+    state.pop('report20',None);state.pop('zip20',None)
+    return result
+
+
+def v292_tests():
+    rows=[]
+    def ck(n,v):rows.append({'Test':'V29.2 : '+n,'Réussi':bool(v)})
+    p,e=new_reach291();state=dict(project6=p,rev6=0,**e);tr=state['troncon11']
+    first=calculate292(state);ck('calcul initial complet',first[2]['État'].eq('OK').all())
+    old=state['config28saved'][1];old=dict(old,targets={'rise':{'mode':'Maximum après','value':.1}});state['config28saved']=(reach_geometry_id(tr),old)
+    morph25_commit(state,morph25_preview(tr,morph25_params('Mouille',200,320,.15,.5,.8)))
+    ck('ancien résultat non réutilisé',current28(state) is None)
+    ck('hauteur normale reconduite',refresh_simple292(state) and state['config17saved'][0]==reach_geometry_id(state['troncon11']))
+    after=calculate292(state);ck('recalcul direct après mouille',after[2]['État'].eq('OK').all() and current28(state) is not None)
+    ck('objectifs conservés',state['config28saved'][1]['targets']==old['targets'])
+    ck('nouvelle géométrie effectivement simulée',not np.allclose(after[2]['Profondeur max (m)'],first[2]['Profondeur max (m)']))
+    morph25_undo(state);ck('annulation puis recalcul',calculate292(state)[2]['État'].eq('OK').all())
+    cfg=config17(tr['sections'],{'mode':'cote','stage':100.5});state['config17saved']=('obsolete',cfg)
+    ck('cote imposée non reconduite automatiquement',not refresh_simple292(state))
+    try:calculate292(state);ck('réglages avancés périmés non utilisés',False)
+    except ValueError:ck('réglages avancés périmés non utilisés',state['config17saved'][0]=='obsolete')
+    res=calculate292(state,'reuse');ck('réutilisation explicite cote',state['config17saved'][1]['mode']=='cote' and len(res[2])==10)
+    state['config17saved']=('obsolete',dict(cfg,inflows={'section inconnue':(1.,100.,0.)}))
+    try:calculate292(state,'reuse');ck('apport invalide refusé',False)
+    except ValueError:ck('apport invalide refusé',state['config17saved'][0]=='obsolete')
+    ck('retour explicite au standard',calculate292(state,'normal')[2]['État'].eq('OK').all() and state['config17saved'][1]['mode']=='normal')
+    p['Q']=6.;r=calculate292(state);ck('débit modifié propagé',state['config28saved'][1]['q']==6. and state['result17'][2].Q_amont.eq(6.).all())
+    _,ex=read_workspace(workspace_bytes(p,state));ck('réglage sauvegardé',ex['config17saved'][1]['mode']=='normal')
+    return pd.DataFrame(rows)
+
+
+def all_tests292():return pd.concat([all_tests291(),v292_tests()],ignore_index=True)
+
+# V31 : provenance explicite des périmètres et non-régression issue de l'audit Work.
+def provenance31(p,state):
+    tr=state.get('troncon11');geo=state.get('gis15');net=state.get('network29');design=design23_current(state) if tr else None
+    result={'version':VERSION,'build':build_id31(),'nom':p['nom'],'debit_global_m3s':float(p['Q']), 'section_locale':{'perimetre':'indépendante','moteur':'hauteur normale','avant':p['avant'].source,'apres':p['apres'].source},'scenarios':['Avant','Après'],'validation':'outil exploratoire ; provenance déclarée, validation terrain indépendante nécessaire'}
+    if tr:
+        gid=reach_geometry_id(tr);ss=tr['sections'];saved=state.get('config17saved');fresh=current28(state)
+        result['troncon']={'empreinte':gid,'source':tr.get('source'),'referentiel':tr.get('reference'),'referentiel_confirme':bool(tr.get('aligned')),'pk_modele_m':[float(s['pk_m']) for s in ss],'sections':[s['section'] for s in ss],'condition_aval_v17':saved[1].get('mode') if saved and saved[0]==gid else 'à revalider' if saved else 'normal (par défaut)','moteur':'V17 sur PK modèle ; V28 sur axes distincts si reméandrage actif','bilan_compatible':bool(fresh)}
+        if geo:
+            try:
+                g=gis_validate(geo,ss);result['troncon']['longueur_axe_sig_m']=float(gis_metrics(g['axis'])[0])
+                if design:
+                    m=design23_metrics(g,design,ss);result['troncon']['pk_sig_avant_m']=[float(s['pk_m']) for s in m['before']];result['troncon']['pk_sig_apres_m']=[float(s['pk_m']) for s in m['after']]
+            except (ValueError,TypeError,KeyError):result['troncon']['sig']='à vérifier'
+    if net and net.get('edges'):result['reseau']={'chenaux':len(net['edges']),'noeuds':len(net['nodes']),'perimetre':'géométrie uniquement, aucun résultat hydraulique couplé'}
+    return result
+
+
+def report_provenance31(pdf,p,state):
+    from matplotlib.figure import Figure
+    import textwrap
+    meta=provenance31(p,state);f=Figure(figsize=(8.27,11.69));f.text(.09,.94,'Périmètres et provenance des calculs',fontsize=18,weight='bold',color='#06464B');y=.88
+    lines=[('Version / débit',f'{VERSION} · Q global {p["Q"]:g} m³/s'),('Section locale','Indépendante des profils du tronçon ; diagnostic de hauteur normale.' )]
+    if 'troncon' in meta:
+        tr=meta['troncon'];pk=tr['pk_modele_m'];lines += [('Tronçon longitudinal',f'{len(pk)} profils · PK {pk[0]:.1f} à {pk[-1]:.1f} m · '+str(tr['source'])),('Référentiel',str(tr['referentiel'])+' · '+('confirmé' if tr['referentiel_confirme'] else 'non confirmé')),('Hydraulique',str(tr['condition_aval_v17'])+' · '+tr['moteur']),('Empreinte géométrique',tr['empreinte'])]
+        if 'longueur_axe_sig_m' in tr:lines.append(('Chaînage SIG',f"Axe initial {tr['longueur_axe_sig_m']:.2f} m ; longueur PK modèle {pk[-1]-pk[0]:.2f} m. Aucun transfert implicite."))
+        if 'pk_sig_apres_m' in tr:lines.append(('Axes distincts',f"Longueur avant {tr['pk_sig_avant_m'][-1]-tr['pk_sig_avant_m'][0]:.2f} m ; après {tr['pk_sig_apres_m'][-1]-tr['pk_sig_apres_m'][0]:.2f} m. V28 utilise ces axes."))
+    if 'reseau' in meta:lines.append(('Réseau',f"{meta['reseau']['chenaux']} chenaux · géométrie uniquement"))
+    lines.append(('Limites',meta['validation']))
+    for label,value in lines:
+        f.text(.09,y,label,fontsize=11,weight='bold',color='#123c43');y-=.027
+        wrapped=textwrap.wrap(str(value),93);f.text(.09,y,'\n'.join(wrapped),fontsize=9,va='top');y-=.019*len(wrapped)+.031
+    pdf.savefig(f)
+
+
+def v31_tests():
+    rows=[]
+    def ck(name,v):rows.append({'Test':'V31 : '+name,'Réussi':bool(v)})
+    p,e=new_reach291();s=dict(project6=p,rev6=0,**e);tr=s['troncon11'];gid=reach_geometry_id(tr)
+    cfg=config17(tr['sections'],{'mode':'cote','stage':101.8,'inflows':{'P03':(0.5,102.,0.1)},'factor':1.15})
+    s['config17saved']=(gid,cfg);s['config28saved']=(gid,config28({'q':p['Q'],'targets':{'velocity':{'mode':'Maximum après','value':1.2}}}))
+    morph25_commit(s,morph25_preview(tr,morph25_params('Mouille',200,320,.3,.5,.8)))
+    raw=workspace_bytes(p,s);pp,ex=read_workspace(raw)
+    ck('FR01 cote et apports conservés en attente',ex['config17saved'][0]==gid and ex['config17saved'][1]['stage']==101.8 and tuple(ex['config17saved'][1]['inflows']['P03'])==(.5,102.,.1))
+    ck('FR01 objectif conservé',ex['config28saved'][1]['targets']['velocity']['value']==1.2)
+    ck('FR01 pas de réutilisation implicite',not refresh_simple292(ex) and ex['config17saved'][0]!=reach_geometry_id(ex['troncon11']))
+    ck('FR06 historique présent après réouverture','morph25undo' in ex)
+    morph25_undo(ex);ck('FR06 annulation restaure le tronçon initial',ex['troncon11']==tr)
+    p,e=new_reach291();s=dict(project6=p,rev6=0,**e);calculate292(s);ck('calcul courant',current28(s) is not None)
+    p['Q']=8.;ck('bilan obsolète après changement de débit',current28(s) is None)
+    ck('provenance ne présente pas le bilan obsolète',not provenance31(p,s)['troncon']['bilan_compatible'])
+    p,e=new_reach291();s=dict(project6=p,rev6=0,**e);draws=monte_carlo(p,n=200,seed=42);s['mcreport10']=(scientific_signature(p),(20,10,20,200,42),draws)
+    df=compare(p['avant'],p['apres'],p['Q'],p['d50'],p['tc']);pdf=report_pdf(p,df,science=current_science(p,s),state=s)
+    ck('FR02 PDF après 200 tirages',pdf.startswith(b'%PDF'))
+    with zipfile.ZipFile(io.BytesIO(export_zip10(p,s,df))) as z:
+        ck('FR02 ZIP intègre et tirages présents',z.testzip() is None and 'incertitudes/tirages.csv' in z.namelist() and 'provenance.json' in z.namelist())
+    p,e=territory22_example();tr=e['troncon11'];geo=e['gis15'];cfg=config17(tr['sections'],{'mode':'normal'})
+    m,h=build24(tr,geo,Q=p['Q'],settings=cfg,resolution=20,use_boundary=True)
+    ck('FR04 hauteur normale sans cote zéro',h['État'].eq('OK').all() and (h['Cote eau (m)']>0).all() and all(len(x['waterfaces']) for x in m))
+    ck('FR04 signature terrain/eau distincte',mesh24_signature(tr,geo,None,p['Q'],None,cfg,20,True)!=mesh24_signature(tr,geo,None,p['Q'],None,cfg,20,False))
+    with zipfile.ZipFile(io.BytesIO(mesh24_export(m,h,geo,None,p['Q'],None,cfg,20,True))) as z:
+        ck('FR04 provenance condition aval',json.loads(z.read('metadata.json'))['condition_aval']=='normal')
+    p,e=territory22_example();tr=e['troncon11'];geo=e['gis15'];q=p['Q'];design=dict(base=geo['axis'],axis=design23_generate(geo['axis'],12.,2),name='Test distinct')
+    for mode,cfg in [('cote',{'mode':'cote','stage':101.8}),('tarage',{'mode':'tarage','rating':[[1.,101.8],[100.,101.8]]})]:
+        cfg=config17(tr['sections'],cfg);m,h=build24(tr,geo,design,q,settings=cfg,resolution=20,use_boundary=True)
+        ck('FR04 '+mode+' sur axes distincts',h['État'].eq('OK').all() and np.allclose(h.groupby('Scénario').tail(1)['Cote eau (m)'],101.8))
+    try:build24(tr,geo,Q=q,settings={'mode':'cote','stage':0.},resolution=20,use_boundary=True);ck('FR04 cote inadmissible refusée',False)
+    except ValueError:ck('FR04 cote inadmissible refusée',True)
+    p,e=new_reach291();s=dict(project6=p,rev6=0,**e);calculate292(s);tr=s['troncon11'];ck('V17 résultat compatible',current17(tr,p,s) is not None)
+    s['config17saved']=(reach_geometry_id(tr),config17(tr['sections'],{'mode':'cote','stage':101.8}));ck('V17 ancien résultat écarté après changement de condition',current17(tr,p,s) is None)
+    return pd.DataFrame(rows)
+
+
+def all_tests31():return pd.concat([all_tests292(),v31_tests()],ignore_index=True)
+
+
+@lru_cache(maxsize=1)
+def build_id31():
+    import os, re, subprocess
+    from pathlib import Path
+    sha=os.environ.get('GITHUB_SHA','')
+    if re.fullmatch(r'[0-9a-f]{40}',sha):return sha
+    try:
+        sha=subprocess.run(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parent,capture_output=True,text=True,timeout=2,check=True).stdout.strip()
+        return sha if re.fullmatch(r'[0-9a-f]{40}',sha) else 'non disponible'
+    except (OSError,subprocess.SubprocessError):return 'non disponible'
