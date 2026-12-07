@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '10.0'
+VERSION = '11.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -848,6 +848,7 @@ def workspace_bytes(p,state):
         archive['hydrologie']={'source':source,'debut':str(start),'fin':str(end),'observations':json.loads(d[['date','Q']].to_json(orient='records',date_format='iso'))}
     if ed and ed.get('signature')==(p['avant'],p['apres']):
         archive['atelier']={'base':asdict(ed['base']),'draft':asdict(ed['draft']),'steps':[[asdict(pr),str(label)] for pr,label in ed['steps']]}
+    if state.get('troncon11') is not None: archive['troncon11']=troncon_pack(state['troncon11'])
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -868,6 +869,7 @@ def read_workspace(raw):
         ed=data['atelier'];steps=ed['steps']
         if len(steps)>30:raise ValueError('30 interventions maximum.')
         state['editor7']={'signature':(p['avant'],p['apres']),'base':profile_from_dict(ed['base']),'draft':profile_from_dict(ed['draft']),'steps':[(profile_from_dict(pr),str(label)[:500]) for pr,label in steps],'serial':0}
+    if 'troncon11' in data:state['troncon11']=troncon_unpack(data['troncon11'])
     return p,state
 
 
@@ -1550,7 +1552,10 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         if hyd is not None:z.writestr('hydrologie/chronique.csv',hyd.to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_annuel.csv',period_stats(hyd).to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_mensuel.csv',period_stats(hyd,True).to_csv(index=False,sep=';'));z.writestr('hydrologie/episodes.csv',episodes(hyd).to_csv(index=False,sep=';'))
         if 'mc' in science:z.writestr('incertitudes/tirages.csv',science['mc'][1].to_csv(index=False,sep=';'));z.writestr('incertitudes/quantiles.csv',mc_summary(science['mc'][1]).to_csv(index=False,sep=';'))
         if 'cal' in science:z.writestr('calage/erreurs.csv',science['cal'][3].to_csv(index=False,sep=';'));z.writestr('calage/predictions.csv',science['cal'][4].to_csv(index=False,sep=';'))
-        z.writestr('LIRE.txt','HydroRestore V10 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS)
+        if state.get('troncon11') is not None:
+            tr=state['troncon11'];z.writestr('troncon/profils.csv',troncon_frame(tr['sections']).to_csv(index=False));saved=state.get('tr11result')
+            if saved and saved[0]==troncon_signature(tr,p):z.writestr('troncon/diagnostic.xlsx',troncon_export(tr,p,saved[1]))
+        z.writestr('LIRE.txt','HydroRestore V11 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS)
     return buf.getvalue()
 
 
@@ -1585,6 +1590,260 @@ def v10_tests():
     return pd.DataFrame(rows)
 
 
+# --- V11 : diagnostic longitudinal à sections indépendantes ---
+TR_COLS = ['section','pk_m','scenario','x','z','lim_g','lim_d','n_mineur','n_gauche','n_droite','pente','connecte']
+TR_LIMIT = 30
+
+
+def validate_troncon(sections):
+    if not 2 <= len(sections) <= TR_LIMIT:
+        raise ValueError('Le tronçon doit contenir 2 à 30 sections appariées.')
+    names=set(); pks=set(); out=[]; points=0
+    for item in sections:
+        name=str(item['section']).strip(); pk=float(item['pk_m'])
+        if not name or name[0] in '=+-@' or len(name)>60 or name in names or not np.isfinite(pk) or pk<0 or pk>1e7 or pk in pks:
+            raise ValueError('Identifiants uniques (commençant par une lettre ou un chiffre de préférence) et chaînages distincts, finis, positifs ou nuls (m).')
+        a,b=item['avant'],item['apres']
+        if not isinstance(a,ReachProfile) or not isinstance(b,ReachProfile):raise ValueError('Deux profils valides par section.')
+        points+=len(a.x)+len(b.x)
+        if max(len(a.x),len(b.x))>500:raise ValueError('500 points maximum par profil dans ce module.')
+        names.add(name);pks.add(pk);out.append(dict(section=name,pk_m=pk,avant=a,apres=b))
+    if points>12000:raise ValueError('12 000 points maximum pour le tronçon complet.')
+    return sorted(out,key=lambda item:item['pk_m'])
+
+
+def demo_troncon():
+    sections=[]
+    for i,(pk,scale) in enumerate(zip([0.,65.,150.,260.,400.],[1.,.85,1.12,.93,1.05])):
+        pair={}
+        for k,after in [('avant',False),('apres',True)]:
+            s=default_profile(after); sx=np.asarray(s.x)*scale
+            # Same vertical datum and extents before/after; fictitious downstream fall.
+            sz=np.asarray(s.z)+100.-.001*pk
+            pair[k]=make_profile(sx,sz,s.left*scale,s.right*scale,s.n,s.nf,s.nright,.001*(.8+.1*i),'Démonstration V11 (fictive)',s.connected)
+        sections.append(dict(section=f'P{i+1:02d}',pk_m=pk,**pair))
+    return validate_troncon(sections)
+
+
+def troncon_frame(sections):
+    rows=[]
+    for item in validate_troncon(sections):
+        for k in ('avant','apres'):
+            s=item[k]
+            for x,z in zip(s.x,s.z):rows.append([item['section'],item['pk_m'],k,x,z,s.left,s.right,s.n,s.nf,s.nright,s.I,int(s.connected)])
+    return pd.DataFrame(rows,columns=TR_COLS)
+
+
+def read_troncon_csv(raw):
+    if len(raw)>3_000_000:raise ValueError('CSV limité à 3 Mo.')
+    d=pd.read_csv(io.BytesIO(raw),sep=None,engine='python',encoding='utf-8-sig',dtype={'section':str,'scenario':str})
+    missing=set(TR_COLS)-set(d.columns)
+    if missing:raise ValueError('Colonnes manquantes : '+', '.join(sorted(missing)))
+    d=d[TR_COLS].copy()
+    if d.empty or len(d)>12000 or d.isna().any().any():raise ValueError('CSV vide, incomplet ou trop volumineux.')
+    d['section']=d.section.str.strip();d['scenario']=d.scenario.str.strip().str.lower()
+    if not d.scenario.isin(['avant','apres']).all():raise ValueError('scenario doit être avant ou apres (sans accent).')
+    for k in TR_COLS[1:]:
+        if k!='scenario':d[k]=pd.to_numeric(d[k],errors='raise')
+    if not np.isfinite(d.select_dtypes(include='number').to_numpy()).all():raise ValueError('Valeurs numériques finies requises.')
+    if not d.connecte.isin([0,1]).all():raise ValueError('connecte : 0 ou 1.')
+    items=[]
+    for name,g in d.groupby('section',sort=False):
+        if g.pk_m.nunique()!=1 or set(g.scenario)!= {'avant','apres'}:raise ValueError(f'{name} : un chaînage et deux scénarios requis.')
+        item={'section':name,'pk_m':float(g.pk_m.iloc[0])}
+        for k,h in g.groupby('scenario'):
+            for col in TR_COLS[5:]:
+                if h[col].nunique()!=1:raise ValueError(f'{name}/{k} : {col} doit être constant sur le profil.')
+            # Preserve file order; never silently repair repeated or reversed x.
+            if not (np.diff(h.x)>0).all():raise ValueError(f'{name}/{k} : x doit être strictement croissant.')
+            r=h.iloc[0];item[k]=make_profile(h.x.to_numpy(),h.z.to_numpy(),r.lim_g,r.lim_d,r.n_mineur,r.n_gauche,r.n_droite,r.pente,'CSV tronçon (origine non vérifiée)',bool(r.connecte))
+        items.append(item)
+    return validate_troncon(items)
+
+
+def troncon_pack(data):
+    return {'sections':[dict(section=i['section'],pk_m=i['pk_m'],avant=asdict(i['avant']),apres=asdict(i['apres'])) for i in validate_troncon(data['sections'])],
+            'reference':str(data.get('reference',''))[:200],'source':str(data.get('source',''))[:200],'aligned':bool(data.get('aligned',False))}
+
+
+def troncon_unpack(data):
+    items=[dict(section=i['section'],pk_m=i['pk_m'],avant=profile_from_dict(i['avant']),apres=profile_from_dict(i['apres'])) for i in data['sections']]
+    reference=str(data.get('reference',''))[:200]
+    return dict(sections=validate_troncon(items),reference=reference,source=str(data.get('source',''))[:200],aligned=data.get('aligned') is True and bool(reference.strip()))
+
+
+def troncon_signature(data,p):
+    return hashlib.sha256(json.dumps([troncon_pack(data),p['Q'],p['d50'],p['tc']],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def troncon_diagnostic(sections,Q,d50,tc,aligned=False):
+    sections=validate_troncon(sections);rows=[];area_rows=[];intervals=[]
+    metrics=['Cote eau (m)','Hauteur max (m)','Vitesse moyenne (m/s)','Section active (m²)','Largeur active (m)','Contrainte mineure (Pa)','Shields / seuil','Puissance spécifique (W/m²)','Débit majeur total (%)','Froude global indicatif']
+    for item in sections:
+        name,pk=item['section'],item['pk_m']
+        for k,label in [('avant','Avant'),('apres','Après')]:
+            s=item[k];row={'Section':name,'PK (m)':pk,'Scénario':label,'Fond min. (m)':min(s.z),'Pente locale (m/m)':s.I,'État':'OK',**{m:np.nan for m in metrics}}
+            try:
+                r=reach_result(s,Q,d50,tc);row.update({m:r[m] for m in metrics})
+            except ValueError as exc:row['État']=str(exc)
+            rows.append(row)
+        ar={'Section':name,'PK (m)':pk,'Déblai (m²)':np.nan,'Remblai (m²)':np.nan,'État':'Repères non confirmés'}
+        if aligned:
+            try:
+                e=earthwork(item['avant'],item['apres'])
+                if e['same_extent']:ar.update({'Déblai (m²)':e['cut'],'Remblai (m²)':e['fill'],'État':'OK'})
+                else:ar['État']='Emprises avant/après différentes : volume non estimé'
+            except ValueError as exc:ar['État']=str(exc)
+        area_rows.append(ar)
+    for a,b in zip(area_rows,area_rows[1:]):
+        length=b['PK (m)']-a['PK (m)']; valid=a['État']==b['État']=='OK'
+        cut=(a['Déblai (m²)']+b['Déblai (m²)'])*length/2 if valid else np.nan
+        fill=(a['Remblai (m²)']+b['Remblai (m²)'])*length/2 if valid else np.nan
+        intervals.append({'Intervalle':a['Section']+' – '+b['Section'],'PK début (m)':a['PK (m)'],'PK fin (m)':b['PK (m)'],'Longueur (m)':length,'Déblai (m³)':cut,'Remblai (m³)':fill,'Bilan remblai − déblai (m³)':fill-cut,'État':'OK' if valid else 'Non estimé'})
+    return pd.DataFrame(rows),pd.DataFrame(area_rows),pd.DataFrame(intervals)
+
+
+def troncon_long_fig(rows,aligned):
+    fig=go.Figure()
+    for name,color in COLORS.items():
+        d=rows[rows['Scénario']==name].sort_values('PK (m)')
+        if aligned:
+            fig.add_scatter(x=d['PK (m)'],y=d['Fond min. (m)'],name='Fond '+name,mode='lines+markers',line=dict(color=color,dash='dot'),connectgaps=False)
+            fig.add_scatter(x=d['PK (m)'],y=d['Cote eau (m)'],name='Cote locale '+name,mode='markers',marker=dict(color=color,size=10,symbol='diamond'),connectgaps=False)
+        else:
+            fig.add_scatter(x=d['PK (m)'],y=d['Hauteur max (m)'],name='Profondeur '+name,mode='markers',marker=dict(color=color,size=10))
+    fig.update_layout(xaxis_title='Chaînage amont → aval (m)',yaxis_title='Cote (m)' if aligned else 'Profondeur maximale (m)',height=380,legend=dict(orientation='h'))
+    return fig
+
+
+def troncon_metrics_fig(rows):
+    fields=['Vitesse moyenne (m/s)','Contrainte mineure (Pa)','Largeur active (m)','Débit majeur total (%)']
+    fig=make_subplots(rows=2,cols=2,subplot_titles=fields)
+    for name,color in COLORS.items():
+        d=rows[rows['Scénario']==name].sort_values('PK (m)')
+        for j,k in enumerate(fields):fig.add_scatter(x=d['PK (m)'],y=d[k],name=name,legendgroup=name,showlegend=j==0,mode='markers+lines',connectgaps=False,line=dict(color=color),row=j//2+1,col=j%2+1)
+    fig.update_xaxes(title_text='PK (m)');fig.update_layout(height=520,legend=dict(orientation='h'))
+    return fig
+
+
+def troncon_3d(sections,which):
+    fig=go.Figure(); color=COLORS['Avant' if which=='avant' else 'Après']
+    for item in validate_troncon(sections):
+        s=item[which];fig.add_trace(go.Scatter3d(x=s.x,y=[item['pk_m']]*len(s.x),z=s.z,mode='lines',name=item['section'],line=dict(color=color,width=5)))
+    fig.update_layout(height=500,scene=dict(xaxis_title='x transversal (m)',yaxis_title='PK (m)',zaxis_title='Cote (m)',aspectmode='manual',aspectratio=dict(x=1,y=2,z=.6)))
+    return fig
+
+
+def troncon_export(data,p,results):
+    rows,areas,intervals=results;buf=io.BytesIO()
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        for name,df in [('Profils',troncon_frame(data['sections'])),('Hydraulique locale',rows),('Surfaces',areas),('Volumes',intervals)]:df.to_excel(w,sheet_name=name,index=False)
+        pd.DataFrame({'Paramètre':['Source','Référentiel','Repères confirmés','Q (m³/s)','D50 (mm)','Shields','Méthode','Limites'], 'Valeur':[data['source'],data['reference'],str(data['aligned']),p['Q'],p['d50'],p['tc'],'Sections indépendantes ; moyenne des aires aux extrémités','Pas de ligne d’eau, pas de propagation ni de cubature 3D.']}).to_excel(w,sheet_name='Hypothèses',index=False)
+        for sheet in w.book.worksheets:
+            for row in sheet.iter_rows():
+                for cell in row:
+                    if cell.data_type=='f':cell.data_type='s'
+    return buf.getvalue()
+
+
+def troncon_page(st,p,rev):
+    st.header('Tronçon fluvial · plusieurs sections')
+    st.info('V11 — Diagnostic local de sections successives à débit commun. Pas de solveur de remous, de continuité longitudinale ni de ligne d’eau hydraulique. Les points d’eau sont calculés indépendamment.')
+    state=st.session_state
+    if 'troncon11' not in state:state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True)
+    data=state.troncon11;sections=data['sections']
+    with st.expander('Importer ou préparer un tronçon CSV',expanded=False):
+        st.markdown('Un fichier unique contient toutes les sections. **Une ligne = un point topographique**, `avant` et `apres` par section. Le PK croît de l’amont vers l’aval ; x croît de la rive gauche vers la rive droite (vue vers l’aval). Les altitudes z doivent intégrer le fond immergé et être dans le même référentiel. Les profils avant/après doivent partager le même repère transversal, sans décalage.')
+        st.dataframe(pd.DataFrame({'Colonne':TR_COLS,'Unité / définition':['Identifiant unique par PK','Distance longitudinale (m)','avant ou apres','Distance transversale (m)','Altitude (m)','Limite gauche (m)','Limite droite (m)','Manning chenal','Manning gauche','Manning droite','m/m','1 : exclure les dépressions isolées ; 0 : inclure']}),hide_index=True,width='stretch')
+        st.download_button('Télécharger le modèle CSV fictif complet',troncon_frame(demo_troncon()).to_csv(index=False),'modele_troncon.csv','text/csv')
+        file=st.file_uploader('Importer le CSV du tronçon',type='csv',key='tr11file'+str(rev))
+        c1,c2=st.columns(2)
+        if c1.button('Charger le CSV',disabled=file is None,key='tr11load'):
+            try:
+                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=file.name[:200],reference='',aligned=False);state.pop('tr11result',None);state.rev6+=1;st.rerun()
+            except Exception as e:st.error('Import refusé : '+str(e))
+        if c2.button('Recharger la démonstration',key='tr11demo'):
+            state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True);state.pop('tr11result',None);state.rev6+=1;st.rerun()
+    st.caption('Source : '+data['source'])
+    with st.form('tr11ref'+str(rev)):
+        ref=st.text_input('Référentiel vertical / repères des profils',value=data['reference'],max_chars=200)
+        aligned=st.checkbox('Je confirme les repères x et z communs avant/après et les cotes z communes à toutes les sections',value=data['aligned'])
+        if st.form_submit_button('Enregistrer les repères'):
+            if aligned and not ref.strip():st.error('Renseigner le référentiel avant de confirmer.')
+            else:data['reference']=ref;data['aligned']=aligned;st.rerun()
+    cols=st.columns(3);cols[0].metric('Sections',len(sections));cols[1].metric('Longueur étudiée',f'{sections[-1]["pk_m"]-sections[0]["pk_m"]:g} m');cols[2].metric('Débit commun',f'{p["Q"]:g} m³/s')
+    st.dataframe(pd.DataFrame([{'Section':i['section'],'PK (m)':i['pk_m'],'Fond avant (m)':min(i['avant'].z),'Fond après (m)':min(i['apres'].z),'Pente avant (m/m)':i['avant'].I,'Pente après (m/m)':i['apres'].I} for i in sections]),hide_index=True,width='stretch')
+    selected=st.selectbox('Section à examiner / modifier', [i['section'] for i in sections],key='tr11select'+str(rev));item=next(i for i in sections if i['section']==selected)
+    st.plotly_chart(overlay_fig(item['avant'],item['apres']),width='stretch',key='tr11section')
+    with st.expander('Modifier les sections avec l’atelier existant'):
+        st.caption('Copier une section vers le projet courant pour utiliser l’éditeur de restauration. Puis réinjecter les profils modifiés dans le tronçon. Les paramètres globaux Q, D50 et Shields ne changent pas.')
+        st.warning('Cette opération remplace les deux profils du projet courant et peut invalider ses variantes ou son brouillon. Sauvegarder le projet si nécessaire.')
+        if st.button('Ouvrir cette section dans le projet courant',key='tr11open'):
+            p['avant']=item['avant'];p['apres']=item['apres'];state.rev6+=1;state.hr_page='Éditeur de restauration';st.rerun()
+        with st.form('tr11edit'+str(rev)+selected):
+            newname=st.text_input('Identifiant de section',value=item['section'],max_chars=60)
+            pk=st.number_input('Chaînage (m)',min_value=0.,max_value=1e7,value=float(item['pk_m']))
+            action=st.radio('Opération',['Mettre à jour identifiant / PK','Remplacer par les deux profils du projet courant','Ajouter les deux profils du projet courant'],key='tr11action')
+            if st.form_submit_button('Appliquer au tronçon'):
+                try:
+                    new=dict(section=newname,pk_m=pk,avant=item['avant'],apres=item['apres']) if action.startswith('Mettre') else dict(section=newname,pk_m=pk,avant=p['avant'],apres=p['apres'])
+                    seq=[i for i in sections if i['section']!=selected] if not action.startswith('Ajouter') else list(sections)
+                    data['sections']=validate_troncon(seq+[new]);data['aligned']=False
+                    if not action.startswith('Mettre'):data['source']='Tronçon modifié (origines multiples possibles)'
+                    state.rev6+=1;st.rerun()
+                except ValueError as e:st.error(str(e))
+        if st.button('Retirer cette section',disabled=len(sections)<=2,key='tr11remove'):
+            data['sections']=validate_troncon([i for i in sections if i['section']!=selected]);state.rev6+=1;st.rerun()
+    if data['aligned'] and st.checkbox('Afficher les sections en 3D (vue schématique)',key='tr113d'):
+        which=st.radio('Scénario 3D',['Avant','Après'],horizontal=True,key='tr113dwhich');st.plotly_chart(troncon_3d(sections,'avant' if which=='Avant' else 'apres'),width='stretch');st.caption('Axe de rivière redressé, échelles visuelles déformées ; ce n’est ni une carte ni un MNT interpolé.')
+    sig=troncon_signature(data,p)
+    if st.button('Calculer le diagnostic du tronçon',type='primary',key='tr11calc'):
+        with st.spinner('Calcul indépendant des sections…'):state.tr11result=(sig,troncon_diagnostic(sections,p['Q'],p['d50'],p['tc'],data['aligned']))
+    saved=state.get('tr11result')
+    if saved and saved[0]==sig:
+        rows,areas,intervals=saved[1];st.subheader('Profil longitudinal et indicateurs locaux')
+        st.metric('Sections modélisables avant et après',f'{int(rows.groupby("Section")["État"].apply(lambda s:(s=="OK").all()).sum())}/{len(sections)}')
+        st.plotly_chart(troncon_long_fig(rows,data['aligned']),width='stretch',key='tr11long');st.caption('Les cotes d’eau sont des points indépendants. Les segments du fond relient les minima des sections, sans levé entre les sections.')
+        st.plotly_chart(troncon_metrics_fig(rows),width='stretch',key='tr11metrics');st.caption('Les lignes relient les indicateurs locaux à titre visuel. Les échecs de calcul restent manquants.')
+        with st.expander('Détail hydraulique par section'):st.dataframe(rows.round(3),hide_index=True,width='stretch')
+        st.subheader('Terrassements entre sections')
+        valid=intervals['État']=='OK'; length=intervals.loc[valid,'Longueur (m)'].sum(); total=intervals['Longueur (m)'].sum()
+        if valid.any():
+            c=st.columns(3);c[0].metric('Déblai estimé',f'{intervals.loc[valid,"Déblai (m³)"].sum():,.1f} m³');c[1].metric('Remblai estimé',f'{intervals.loc[valid,"Remblai (m³)"].sum():,.1f} m³');c[2].metric('Longueur couverte',f'{length/total*100:.1f} %')
+            fig=go.Figure();fig.add_bar(x=intervals.Intervalle,y=intervals['Déblai (m³)'],name='Déblai',marker_color='#c47d39');fig.add_bar(x=intervals.Intervalle,y=intervals['Remblai (m³)'],name='Remblai',marker_color='#087f85');fig.update_layout(barmode='group',yaxis_title='Volume (m³)',height=320);st.plotly_chart(fig,width='stretch',key='tr11vol')
+        if not valid.all():st.warning('Bilan incomplet : aucune extrapolation des intervalles non estimables. Confirmer les repères et fournir les mêmes emprises avant/après.')
+        st.latex(r'V_{i,i+1}=\frac{A_i+A_{i+1}}{2}\,(PK_{i+1}-PK_i)');st.caption('Méthode des aires moyennes, séparément pour déblai et remblai. Approximation entre levés, sans foisonnement ni correction des courbes. [Référence FHWA](https://highways.fhwa.dot.gov/federal-lands/pddm/dpg/earthwork-design).')
+        st.dataframe(areas.round(3),hide_index=True,width='stretch');st.dataframe(intervals.round(3),hide_index=True,width='stretch')
+        st.download_button('Exporter le diagnostic longitudinal Excel',troncon_export(data,p,saved[1]),'diagnostic_troncon.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',key='tr11xlsx')
+        st.download_button('Exporter les volumes CSV',intervals.to_csv(index=False,sep=';'),'volumes_troncon.csv',key='tr11volcsv')
+    elif saved:st.warning('Les paramètres ou profils ont changé. Relancer le diagnostic avant toute restitution.')
+    st.download_button('Exporter les profils du tronçon CSV',troncon_frame(sections).to_csv(index=False),'profils_troncon.csv','text/csv',key='tr11csv')
+    st.caption('Le tronçon est enregistré avec le projet JSON. Les analyses doivent être recalculées après ouverture. Les exports de la page actuelle ne sont pas un dossier d’exécution de chantier.')
+
+
+def v11_tests():
+    rows=[]
+    def check(name,v):rows.append({'Test':'V11 '+name,'Réussi':bool(v)})
+    sec=demo_troncon();d=troncon_frame(sec);r=read_troncon_csv(d.to_csv(index=False).encode());check('CSV : sections et chaînages',len(r)==5 and [i['pk_m'] for i in r]==[i['pk_m'] for i in sec]);check('CSV : coordonnées et rugosités',all(np.allclose(i[k].z,j[k].z) and np.allclose(i[k].x,j[k].x) and np.isclose(i[k].n,j[k].n) for i,j in zip(sec,r) for k in ('avant','apres')))
+    check('ordre longitudinal',validate_troncon(sec[::-1])==sec)
+    for name,bad in [('PK répété',[sec[0],dict(sec[1],pk_m=0.)]),('identifiant répété',[sec[0],dict(sec[1],section=sec[0]['section'])])]:
+        try:validate_troncon(bad);ok=False
+        except ValueError:ok=True
+        check(name+' refusé',ok)
+    try:read_troncon_csv(d[d.scenario=='avant'].to_csv(index=False).encode());ok=False
+    except ValueError:ok=True
+    check('scénario absent refusé',ok)
+    a=sec[0]['avant']; b=replace(a,z=tuple(np.array(a.z)+.5));pair=[dict(section='A',pk_m=0.,avant=a,apres=b),dict(section='B',pk_m=100.,avant=a,apres=b)]
+    h,ar,v=troncon_diagnostic(pair,20,20,.045,True);check('volume remblai constant',np.isclose(v.iloc[0]['Remblai (m³)'],.5*(a.x[-1]-a.x[0])*100));check('déblai nul',v.iloc[0]['Déblai (m³)']==0);check('invariance hydraulique à translation z',np.allclose(h['Vitesse moyenne (m/s)'],h.iloc[0]['Vitesse moyenne (m/s)']))
+    pair2=[pair[0],dict(pair[1],apres=replace(a,z=tuple(np.array(a.z)+1.5)))];_,_,v2=troncon_diagnostic(pair2,20,20,.045,True);check('moyenne des aires variables',np.isclose(v2.iloc[0]['Remblai (m³)'],(a.x[-1]-a.x[0])*100))
+    _,_,v3=troncon_diagnostic(pair,20,20,.045,False);check('volume sans repères refusé',v3['Remblai (m³)'].isna().all())
+    _,_,v4=troncon_diagnostic([pair[0],dict(pair[1],apres=replace(b,x=tuple(np.array(b.x)*1.01)))],20,20,.045,True);check('emprise différente refusée',v4['Remblai (m³)'].isna().all())
+    h5,_,_=troncon_diagnostic(pair,10000,20,.045,True);check('hors domaine non imputé à zéro',h5['Vitesse moyenne (m/s)'].isna().all() and (h5['État']!='OK').all())
+    p={'nom':'Test','Q':20.,'d50':20.,'tc':.045,'avant':a,'apres':b};data=dict(sections=sec,source='Test',reference='Commun',aligned=True);p2,s2=read_workspace(workspace_bytes(p,{'troncon11':data}));check('JSON complet : tronçon restitué',p2==p and s2['troncon11']==data)
+    check('signature invalidée par Q',troncon_signature(data,p)!=troncon_signature(data,dict(p,Q=21.)))
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -1614,14 +1873,14 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V10.0</span></div>',unsafe_allow_html=True)
-    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V11.0</span></div>',unsafe_allow_html=True)
+    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
     page=st.session_state.hr_page
     st.sidebar.markdown('<div class="hrnavtitle">Espace de travail</div>',unsafe_allow_html=True)
     for i,(target,label,icon) in enumerate(nav):
-        if i==8: st.sidebar.markdown('<div class="hrnavtitle hrnavdivider">Restitution</div>',unsafe_allow_html=True)
+        if target=='Exports et sauvegarde': st.sidebar.markdown('<div class="hrnavtitle hrnavdivider">Restitution</div>',unsafe_allow_html=True)
         st.sidebar.button(label,key='hrnav'+str(i),icon=':material/'+icon+':',width='stretch',type='primary' if target==page else 'tertiary',on_click=go_to,args=(target,))
     if page=='Mode historique V5.2':
         st.caption('Version historique conservée ; les réglages de ce mode restent indépendants du projet courant.')
@@ -1717,6 +1976,8 @@ def workspace():
                 for i,k in enumerate(metrics):
                     if k in frame:fig.add_scatter(x=frame.Q,y=frame[k],name=name,legendgroup=name,showlegend=i==0,line=dict(color=COLORS[name]),row=i//2+1,col=i%2+1)
             fig.update_layout(height=650);fig.update_xaxes(title_text='Débit (m³/s)');st.plotly_chart(fig,width='stretch')
+    elif page=='Tronçon V11':
+        troncon_page(st,p,rev)
     elif page=='Hydrologie':
         st.header('Hydrologie et sollicitation du lit majeur')
         st.caption('Comparaison sur les mêmes jours modélisables. Les moyennes journalières masquent les pointes de crue. Jours absents ≠ jours secs.')
@@ -1825,12 +2086,12 @@ def workspace():
             meta=st.session_state.setdefault('metadata10',{})
             for label in ['Cours d’eau / tronçon','Origine et date des levés','Référentiel vertical','Hypothèses et remarques']:
                 meta[label]=st.text_area(label,value=meta.get(label,''),max_chars=1000,key='meta10'+label+str(rev))
-        st.download_button('Sauvegarder le projet JSON complet',workspace_bytes(p,st.session_state),'hydrorestore_projet.json','application/json');st.caption('Profils, paramètres, variantes, brouillon et journal, métadonnées et dernière chronique chargée. Les analyses doivent être recalculées après ouverture. Ne pas partager de données confidentielles.')
+        st.download_button('Sauvegarder le projet JSON complet',workspace_bytes(p,st.session_state),'hydrorestore_projet.json','application/json');st.caption('Profils, paramètres, variantes, brouillon et journal, métadonnées, tronçon multi-sections et dernière chronique chargée. Les analyses doivent être recalculées après ouverture. Ne pas partager de données confidentielles.')
         f=st.file_uploader('Ouvrir un projet JSON',type='json')
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -1852,6 +2113,7 @@ def workspace():
         except ValueError as e:st.warning(str(e))
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V11 :** diagnostic de sections indépendantes à débit commun, PK croissant de l’amont vers l’aval. Pas de ligne d’eau non uniforme. Volumes par moyenne des aires aux extrémités si repères communs et emprises identiques avant/après. [Méthode FHWA](https://highways.fhwa.dot.gov/federal-lands/pddm/dpg/earthwork-design).')
         st.markdown('**V10 :** subdivision de la débitance des banquettes horizontales internes surélevées ; recherche des racines par intervalles de cote sans traverser les sauts de connectivité. Une ambiguïté détectée entraîne un refus, non une interpolation forcée. Le balayage numérique ne garantit pas de détecter toutes les racines d’un profil complexe. Couverture des observations et du domaine commun séparées ; sauvegarde JSON version 2 et exports groupés.')
         st.markdown('**V9 :** calage exploratoire de Manning par facteur commun avec contrôle sur des débits distincts ; Monte-Carlo apparié à distributions uniformes supposées ; comparaison de variantes à paramètres globaux identiques. Aucun calage terrain n’a été réalisé sur les démonstrations. [Référence USACE sur le calage](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/performing-a-1d-unsteady-flow-analysis/calibration-of-unsteady-flow-models).')
         st.markdown('**Paramètres globaux V8 :** modifiez le nom du projet, le débit instantané, le D50 et le seuil de Shields dans la barre latérale. Ces valeurs sont partagées entre les modules du projet et sauvegardées dans le fichier JSON. Les analyses hydrologiques utilisent les débits de la chronique et doivent être relancées si les paramètres de calcul changent. Le mode historique V5.2 reste indépendant.')
@@ -1860,7 +2122,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
