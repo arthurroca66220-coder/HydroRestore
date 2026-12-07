@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '6.1'
+VERSION = '6.1.1'
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
 LIMITS = ('Modèle 1D permanent et uniforme, non calibré. Pas de remous, de propagation de crue, '
           'de transport solide calculé ni de diagnostic biologique. Les profils de démonstration sont fictifs. '
@@ -908,18 +908,26 @@ def workspace():
     .hrhero .hrsub{font-size:.83rem;color:#c1e3df;line-height:1.45;margin-top:3px}
     .hrhero .hrversion{margin-left:auto;font-size:.74rem;white-space:nowrap;color:#c1e3df;border:1px solid #497278;border-radius:6px;padding:4px 8px}
     .hrsection{font-size:1.55rem;font-weight:680;line-height:1.25;margin:0 0 4px;}
-    .hrnavtitle{font-size:.73rem;font-weight:650;letter-spacing:.08em;text-transform:uppercase;opacity:.65;margin:10px 0 3px}
+    /* Les titres occupent leur propre hauteur : pas de marges qui débordent sur les widgets. */
+    [data-testid="stSidebar"] .hrnavtitle{
+        display:block;box-sizing:border-box;font-size:.76rem;font-weight:750;
+        letter-spacing:.075em;text-transform:uppercase;color:inherit;opacity:1;
+        line-height:1.45;margin:0;padding:8px 0 10px;overflow-wrap:normal;
+    }
+    [data-testid="stSidebar"] .hrnavtitle.hrnavdivider{
+        border-top:1px solid rgba(120,150,150,.36);padding-top:18px;padding-bottom:12px;
+    }
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V6.1</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V6.1.1</span></div>',unsafe_allow_html=True)
     nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
     page=st.session_state.hr_page
     st.sidebar.markdown('<div class="hrnavtitle">Espace de travail</div>',unsafe_allow_html=True)
     for i,(target,label,icon) in enumerate(nav):
-        if i==7: st.sidebar.markdown('<div class="hrnavtitle">Restitution</div>',unsafe_allow_html=True)
+        if i==7: st.sidebar.markdown('<div class="hrnavtitle hrnavdivider">Restitution</div>',unsafe_allow_html=True)
         st.sidebar.button(label,key='hrnav'+str(i),icon=':material/'+icon+':',width='stretch',type='primary' if target==page else 'tertiary',on_click=go_to,args=(target,))
     if page=='Mode historique V5.2':
         st.caption('Version historique conservée ; les réglages de ce mode ne sont pas ceux du projet V6.')
