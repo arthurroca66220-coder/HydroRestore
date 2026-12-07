@@ -4,7 +4,7 @@ NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Cartographie V15','Cartographie SIG','map',False)]),
  ('Restauration','edit',[('Éditeur de restauration','Atelier de restauration','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
- ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
+ ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
 
 
@@ -86,7 +86,7 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V18.0</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V19.0</span></div>',unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
     def go_to(target):st.session_state.hr_page=target
     page=st.session_state.hr_page
@@ -216,6 +216,8 @@ def workspace():
         gis_page(st,p,rev)
     elif page=='Hydromorphologie V13':
         hm_page(st,p,rev)
+    elif page=='Validation V19':
+        validation_page19(st,p,rev)
     elif page=='Sédiments V18':
         sediment_page18(st,p,rev)
     elif page=='Hydraulique V17':
@@ -338,7 +340,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17','config18saved','result18']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -373,6 +375,7 @@ def workspace():
         quality_page14(st,p)
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V19 :** vérification numérique indépendante et comparaison aux références externes. '+VALID19_LIMITS+' [Référence USACE]('+VALID19_REF+').')
         st.markdown('**V18 :** transport potentiel et diversité hydraulique à partir des états V17, seuils échantillonnés et gradients de capacité. '+SED18_LIMITS+' [MPM]('+SED18_REF_MPM+') · [Engelund-Hansen]('+SED18_REF_EH+').')
         st.markdown('**V17 :** module indépendant de pas standards avec alpha variable, rugosités par zone, apports, courbe de tarage et calage exploratoire. '+LIMITS17)
         st.markdown('**V16 :** navigation en cinq espaces, modes débutant/expert, assistant de création, annulation/rétablissement dans l’atelier, contrôle CSV, progression des calculs et exports principaux à la demande. Les profils du projet courant et ceux du tronçon restent des objets distincts ; les transferts passent par l’atelier.')
@@ -390,7 +393,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests18();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests19();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -573,6 +576,62 @@ def sediment_page18(st,p,rev):
         st.latex(r'Q_{s,b}=\rho_s B_m q_b^*\sqrt{g(s-1)D^3}')
         st.latex(r'Q_{s,EH}=0.05\rho_s B_m V_m^2\sqrt{D/(g(s-1))}\theta^{1.5}')
         st.markdown('[USACE — Meyer-Peter Müller]('+SED18_REF_MPM+') · [USACE — Engelund-Hansen]('+SED18_REF_EH+')')
+
+
+
+
+
+def validation_page19(st,p,rev):
+    st.header('Validation scientifique · V19')
+    st.warning(VALID19_LIMITS)
+    state=st.session_state
+    tab1,tab2,tab3=st.tabs(['Cas de référence','Comparaison externe','Protocole terrain / HEC-RAS'])
+    with tab1:
+        st.write('Chenal trapézoïdal fictif : fond 8 m, talus 1H/1V, Manning 0,030, pente 0,001, longueur 800 m, Q = 20 m³/s. Référence indépendante : géométrie analytique, Manning et intégration de l’équation différentielle du remous (SciPy solve_ivp).')
+        st.latex(r'\frac{dy}{dx}=\frac{S_0-S_f}{1-Fr^2}')
+        if st.button('Exécuter les cas de référence',key='bench19'):
+            with st.spinner('Calcul des références et des profils…'):state['benchmark19']=benchmark19()
+        if state.get('benchmark19') is not None:
+            b,d=state['benchmark19'];st.metric('Cas réussis',f'{b.Réussi.sum()}/{len(b)}');st.dataframe(b,width='stretch',hide_index=True)
+            fig=go.Figure()
+            for name,g in d.groupby('Cas',sort=False):fig.add_scatter(x=g['PK (m)'],y=g['Résidu (m)']*1000,mode='lines+markers',name=name)
+            fig.update_layout(xaxis_title='PK (m)',yaxis_title='HydroRestore − référence (mm)');st.plotly_chart(fig,use_container_width=True,key='bench19plot')
+            st.download_button('Exporter les cas de référence CSV',b.to_csv(index=False),'cas_reference_v19.csv',on_click='ignore');st.download_button('Exporter les profils de référence CSV',d.to_csv(index=False),'profils_reference_v19.csv',on_click='ignore')
+    with tab2:
+        tr=state.get('troncon11');adv=current17(tr,p,state)
+        if not adv:st.info('Calculez d’abord Hydraulique avancée (V17) pour les débits de référence.')
+        else:
+            st.download_button('Télécharger le modèle CSV à compléter',reference_template19(adv[2]).to_csv(index=False),'references_a_completer.csv',on_click='ignore')
+            st.caption('cote_m : cote absolue en mètres ; q_amont : débit amont du modèle (et non débit local) ; usage : controle, calage ou limite. Supprimer les lignes sans mesure. Les identifiants sont sensibles à la casse.')
+            prior=state.get('reference19saved');prior=prior if prior and prior[0]==reach_geometry_id(tr) else None
+            mode=st.radio('Données de référence',['Importer un CSV','Réutiliser les références sauvegardées'] if prior else ['Importer un CSV'],key='source_mode19'+str(rev));ref=None
+            if mode=='Importer un CSV':
+                f=guarded_upload16(st,'Référence CSV',type='csv',key='ref_upload19'+str(rev))
+                if f:
+                    try:ref=reference_csv19(f.getvalue())
+                    except (ValueError,TypeError,pd.errors.ParserError) as e:st.error(str(e))
+            else:ref=prior[1]
+            defaults=prior[2] if prior and mode!='Importer un CSV' else {}
+            kinds=['Mesures terrain','Résultats HEC-RAS','Autre modèle','Synthétique']
+            kind=st.selectbox('Nature de la référence',kinds,index=kinds.index(defaults.get('type','Mesures terrain')) if defaults.get('type') in kinds else 0,key='type19'+str(rev))
+            source=st.text_area('Provenance, date, modèle/version et conditions de mesure',value=defaults.get('source',''),max_chars=1000,key='source19'+str(rev))
+            confirm=st.checkbox('Je confirme les repères, géométries, débits et conditions comparables, et que les points de contrôle n’ont servi ni au calage ni aux conditions limites.',key='confirm19'+str(rev))
+            if ref is not None:st.dataframe(ref,width='stretch',hide_index=True)
+            if st.button('Comparer les références',disabled=ref is None or not source.strip() or not confirm,key='compare19'):
+                try:
+                    meta={'type':kind,'source':source.strip(),'confirmation':'Déclaration utilisateur'};out=compare_reference19(adv[2],ref,tr['sections']);state['reference19saved']=(reach_geometry_id(tr),ref,meta);state['result19']=(signature19(adv,ref,meta),ref,meta,out)
+                except (ValueError,TypeError) as e:st.error(str(e))
+            saved=current19(tr,p,state)
+            if saved:
+                _,_,meta,(rows,stats)=saved;st.subheader('Dernière comparaison calculée');st.caption(meta['type']+' · '+meta['source']);st.dataframe(stats,width='stretch',hide_index=True);st.dataframe(rows,width='stretch',hide_index=True)
+                paired=rows[rows.appariement.eq('Contrôle')]
+                if len(paired):
+                    fig=go.Figure(go.Scatter(x=paired.cote_m,y=paired.modele_m,mode='markers',text=paired.section,name='Contrôles'));lo=min(paired.cote_m.min(),paired.modele_m.min());hi=max(paired.cote_m.max(),paired.modele_m.max());fig.add_scatter(x=[lo,hi],y=[lo,hi],mode='lines',name='Identité');fig.update_layout(xaxis_title='Référence (m)',yaxis_title='HydroRestore (m)');st.plotly_chart(fig,use_container_width=True,key='compare19plot')
+                st.download_button('Exporter la comparaison Excel',validation_excel19(saved),'validation_v19.xlsx',on_click='ignore');st.download_button('Exporter les appariements CSV',rows.to_csv(index=False),'appariements_v19.csv',on_click='ignore')
+            elif state.get('result19'):st.warning('Comparaison obsolète : relancer le calcul.')
+    with tab3:
+        st.markdown('''**Protocole reproductible**\n\n1. Relever les profils en travers et la bathymétrie dans un référentiel commun ; préciser la date et les incertitudes.\n2. Documenter les débits (Hub’Eau, jaugeages, affluents) et les cotes observées simultanées.\n3. Définir les conditions aval et les rugosités ; réserver des points indépendants du calage.\n4. Dans HEC-RAS, construire le même tronçon 1D permanent fluvial, avec les mêmes distances, paramètres et conditions limites ; choisir la moyenne arithmétique des pentes de frottement si compatible.\n5. Exporter les cotes d’eau par section et débit et compléter le modèle CSV. Écarter les états non convergés.\n6. Comparer les résidus, le biais, la MAE, la RMSE et la couverture ; discuter les incertitudes et les écarts. Ne pas présenter une comparaison intermodèle comme une validation terrain.\n\n**Cas de terrain :** à définir selon les profils, les cotes et les débits réellement disponibles. Un MNT terrestre ne suffit pas à reconstruire la bathymétrie.''')
+        st.markdown('[USACE — méthode des pas standards]('+VALID19_REF+')')
 
 
 if __name__=='__main__':

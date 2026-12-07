@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '18.0'
+VERSION = '19.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -896,6 +896,8 @@ def workspace_bytes(p,state):
     v18=state.get('config18saved')
     if v18 and tr and v18[0]==reach_geometry_id(tr):
         g,r=sed18_config(tr['sections'],v18[1],v18[2]);archive['sediments18']={'grains':g.to_dict('records'),'plages':list(r)}
+    v19=state.get('reference19saved')
+    if v19 and tr and v19[0]==reach_geometry_id(tr):archive['references19']={'observations':validate_reference19(v19[1]).to_dict('records'),'meta':v19[2]}
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -927,6 +929,10 @@ def read_workspace(raw):
     if 'sediments18' in data:
         if 'troncon11' not in state:raise ValueError('Réglages V18 sans tronçon.')
         tr=state['troncon11'];g,r=sed18_config(tr['sections'],pd.DataFrame(data['sediments18']['grains']),data['sediments18']['plages']);state['config18saved']=(reach_geometry_id(tr),g,r)
+    if 'references19' in data:
+        if 'troncon11' not in state:raise ValueError('Références V19 sans tronçon.')
+        v=data['references19'];ref=validate_reference19(pd.DataFrame(v['observations']));meta={str(k)[:100]:str(vv)[:1000] for k,vv in v['meta'].items()}
+        state['reference19saved']=(reach_geometry_id(state['troncon11']),ref,meta)
     return p,state
 
 
@@ -1015,7 +1021,9 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
         pdf.savefig(f)
         if hyd is not None or aligned: report_extra_pages(pdf,p,hyd,source,aligned)
         if science: report_science10(pdf,science)
-        if state is not None:report_long14(pdf,p,state)
+        if state is not None:
+            report_long14(pdf,p,state)
+            report_validation19(pdf,p,state)
     return buf.getvalue()
 
 
@@ -1645,7 +1653,11 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         sed=sed18_current(tr,p,state)
         if sed:
             rows,parts=sed[3];z.writestr('sediments_v18/diagnostic.xlsx',sed18_excel(sed));z.writestr('sediments_v18/sections.csv',rows.to_csv(index=False,sep=';'));z.writestr('sediments_v18/seuils.csv',sed18_thresholds(rows).to_csv(index=False,sep=';'));z.writestr('sediments_v18/gradients.csv',sed18_gradients(rows).to_csv(index=False,sep=';'));z.writestr('sediments_v18/LIRE.txt',SED18_LIMITS)
-        z.writestr('LIRE.txt','HydroRestore V18 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        val=current19(tr,p,state)
+        if val:z.writestr('validation_v19/comparaison.xlsx',validation_excel19(val));z.writestr('validation_v19/appariements.csv',val[3][0].to_csv(index=False,sep=';'));z.writestr('validation_v19/statistiques.csv',val[3][1].to_csv(index=False,sep=';'))
+        if state.get('benchmark19') is not None:
+            b,d=state['benchmark19'];z.writestr('validation_v19/cas_reference.csv',b.to_csv(index=False,sep=';'));z.writestr('validation_v19/profils_reference.csv',d.to_csv(index=False,sep=';'))
+        z.writestr('LIRE.txt','HydroRestore V19 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -3418,3 +3430,130 @@ def make_default_project18():
 
 def all_tests18():
     return pd.concat([all_tests17(),v18_tests()],ignore_index=True)
+
+# --- V19 : vérification indépendante et confrontation aux références ---
+VALID19_REF='https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/7.0/theoretical-basis-for-one-dimensional-and-two-dimensional-hydrodynamic-calculations/1d-steady-flow-water-surface-profiles/equations-for-basic-profile-calculations'
+VALID19_LIMITS=('Vérification numérique sur chenal trapézoïdal fictif, non validation terrain. Les références externes sont fournies par l’utilisateur ; '
+ 'aucun calcul HEC-RAS n’est exécuté ici. Les débits amont, identifiants et scénarios sont appariés exactement ; aucun remplissage ni extrapolation. '
+ 'Comparer uniquement des états permanents correspondants, mêmes géométries, repère vertical, conditions limites et débits latéraux. '
+ 'Les points de calage et de condition limite, ainsi que la section aval par précaution, sont exclus des statistiques de contrôle. '
+ 'L’indépendance des observations doit être attestée par l’utilisateur ; un rapprochement entre deux modèles ne prouve pas l’exactitude terrain.')
+VALID19_KEYS=['section','scenario','q_amont']
+VALID19_COLS=VALID19_KEYS+['cote_m','usage']
+
+
+def benchmark19():
+    """Independent prismatic GVF ODE; analytic geometry, no calls to HydroRestore geometry in reference."""
+    from scipy.integrate import solve_ivp
+    b,m,n,S,Q,L,z0=8.,1.,.03,.001,20.,800.,100.
+    def ap(y):return b*y+m*y*y,b+2*y*np.sqrt(1+m*m),b+2*m*y
+    def sf_fr(y):
+        A,P,T=ap(y);return (n*Q/(A*(A/P)**(2/3)))**2,Q*Q*T/(G*A**3)
+    yn=brentq(lambda y:sf_fr(y)[0]-S,.1,4.,xtol=1e-13)
+    yout=yn+.6
+    def rhs(x,y):
+        sf,fr2=sf_fr(float(y[0]));return [(S-sf)/(1-fr2)]
+    ode=solve_ivp(rhs,(L,0.),[yout],rtol=1e-11,atol=1e-12,dense_output=True,max_step=5.)
+    if not ode.success:raise RuntimeError('Échec intégration de référence.')
+    summary=[];details=[]
+    for case,count,tol in [('Uniforme',5,1e-6),('Remous · grossier',5,.02),('Remous · fin',17,.002)]:
+        items=[];xs=np.linspace(0,L,count);ref=np.full(count,yn) if case=='Uniforme' else ode.sol(xs)[0]
+        for i,x in enumerate(xs):
+            z=z0-S*x;s=make_profile([-10.,-8.,-4.,4.,8.,10.],[z+6,z+4,z,z,z+4,z+6],-8.,8.,n,n,n,S,'Référence trapézoïdale fictive')
+            items.append(dict(section=f'B{i+1:02}',pk_m=float(x),avant=s,apres=s))
+        cfg={'mode':'normal' if case=='Uniforme' else 'cote','stage':z0-S*L+yout,'cc':0.,'ce':0.,'weighted':False}
+        r=profile17(items,'avant',Q,cfg);pred=r['Cote eau (m)'].to_numpy(float);target=z0-S*xs+ref;err=pred-target
+        ok=r['État'].eq('OK').all() and np.isfinite(err).all();maxerr=float(np.max(np.abs(err))) if ok else np.nan
+        summary.append({'Cas':case,'Sections':count,'Pas (m)':L/(count-1),'Erreur max (m)':maxerr,'RMSE (m)':float(np.sqrt(np.mean(err**2))) if ok else np.nan,'Tolérance (m)':tol,'Réussi':bool(ok and maxerr<=tol)})
+        details.extend({'Cas':case,'PK (m)':x,'Référence (m)':t,'HydroRestore (m)':v,'Résidu (m)':e,'État':st} for x,t,v,e,st in zip(xs,target,pred,err,r['État']))
+    return pd.DataFrame(summary),pd.DataFrame(details)
+
+
+def validate_reference19(frame):
+    if not set(VALID19_COLS)<=set(frame.columns) or not 1<=len(frame)<=10000:raise ValueError('1 à 10 000 lignes ; colonnes requises : '+', '.join(VALID19_COLS))
+    d=frame[VALID19_COLS].copy()
+    if d.isna().any().any():raise ValueError('Référence incomplète : aucune valeur manquante admise.')
+    for col in ['section','scenario','usage']:d[col]=d[col].astype(str).str.strip()
+    d['scenario']=d.scenario.str.lower().replace({'après':'apres'});d['usage']=d.usage.str.lower()
+    for col in ['q_amont','cote_m']:d[col]=pd.to_numeric(d[col],errors='raise').astype(float)
+    if not np.isfinite(d[['q_amont','cote_m']]).all().all() or (d.q_amont<=0).any() or d.section.str.len().eq(0).any() or d.section.str.len().gt(120).any():raise ValueError('Identifiants, débits ou cotes invalides.')
+    if not d.scenario.isin(['avant','apres']).all() or not d.usage.isin(['controle','calage','limite']).all():raise ValueError('scenario : avant/apres ; usage : controle/calage/limite.')
+    if d.duplicated(VALID19_KEYS).any():raise ValueError('Doublons section/scénario/débit : fournir un état de référence unique pour chaque clé.')
+    return d.reset_index(drop=True)
+
+
+def reference_csv19(raw):
+    if len(raw)>2_000_000:raise ValueError('CSV limité à 2 Mo.')
+    return validate_reference19(pd.read_csv(io.BytesIO(raw),sep=None,engine='python',encoding='utf-8-sig',dtype={'section':str}))
+
+
+def reference_template19(hyd):
+    d=hyd[['Section','Scénario','Q_amont']].copy();d.columns=VALID19_KEYS;d['scenario']=d.scenario.map({'Avant':'avant','Après':'apres'});d['cote_m']='';d['usage']='controle';return d
+
+
+def compare_reference19(hyd,ref,sections):
+    ref=validate_reference19(ref);names=[x['section'] for x in validate_troncon(sections)];down=names[-1]
+    h=hyd[['Section','Scénario','Q_amont','Cote eau (m)','État']].copy();h.columns=VALID19_KEYS+['modele_m','etat_modele'];h['scenario']=h.scenario.map({'Avant':'avant','Après':'apres'})
+    d=ref.merge(h,on=VALID19_KEYS,how='left',validate='one_to_one',indicator=True)
+    good=d['_merge'].eq('both')&d.etat_modele.eq('OK')&np.isfinite(d.modele_m)
+    independent=d.usage.eq('controle')&d.section.ne(down)
+    d['appariement']=np.select([d['_merge'].ne('both'),~good,~independent],['Non apparié','État hydraulique invalide','Exclu du contrôle'],default='Contrôle')
+    d['residu_m']=(d.modele_m-d.cote_m).where(good);d=d.drop(columns='_merge')
+    summaries=[]
+    for label,group in [('Ensemble',d),*[(f'{sc} · Q={q:g}',v) for (sc,q),v in d.groupby(['scenario','q_amont'])]]:
+        valid=group[group.appariement.eq('Contrôle')];e=valid.residu_m.to_numpy(float);count=int((group.usage.eq('controle')&group.section.ne(down)).sum())
+        summaries.append({'Groupe':label,'Références':len(group),'Contrôles attendus':count,'Contrôles appariés':len(e),'Couverture (%)':100*len(e)/count if count else np.nan,'Biais (m)':e.mean() if len(e) else np.nan,'MAE (m)':np.abs(e).mean() if len(e) else np.nan,'RMSE (m)':np.sqrt(np.mean(e**2)) if len(e) else np.nan,'Max absolu (m)':np.abs(e).max() if len(e) else np.nan})
+    return d,pd.DataFrame(summaries)
+
+
+def signature19(adv,ref,meta):
+    return hashlib.sha256(json.dumps([adv[0],adv[2].to_json(orient='split',double_precision=15),validate_reference19(ref).to_dict('records'),meta],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def current19(tr,p,state):
+    adv=current17(tr,p,state);saved=state.get('result19')
+    try:return saved if adv and saved and saved[0]==signature19(adv,saved[1],saved[2]) else None
+    except (ValueError,TypeError,KeyError):return None
+
+
+def validation_excel19(saved):
+    _,ref,meta,(rows,stats)=saved;buf=io.BytesIO()
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        ref.to_excel(w,sheet_name='References',index=False);rows.to_excel(w,sheet_name='Appariements',index=False);stats.to_excel(w,sheet_name='Statistiques',index=False)
+        pd.DataFrame(list(meta.items())+[('Limites',VALID19_LIMITS),('Version',VERSION)],columns=['Paramètre','Valeur']).to_excel(w,sheet_name='Provenance',index=False)
+    return buf.getvalue()
+
+
+def v19_tests():
+    checks=[]
+    def ck(n,v):checks.append({'Test':'V19 : '+n,'Réussi':bool(v)})
+    b,details=benchmark19();ck('hauteur normale indépendante',b.iloc[0]['Réussi']);ck('remous référence ODE grossier',b.iloc[1]['Réussi']);ck('remous référence ODE fin',b.iloc[2]['Réussi']);ck('convergence spatiale',b.iloc[2]['Erreur max (m)']<b.iloc[1]['Erreur max (m)'])
+    tr={'sections':demo_troncon(),'aligned':True,'reference':'fictif','source':'test'};p=make_default_project18();cfg=config17(tr['sections'],{'mode':'cote','stage':101.7});h=compare17(tr,20,cfg).assign(Q_amont=20.);adv=(signature17(tr,p,cfg),cfg,h);ref=reference_template19(h);ref['cote_m']=h['Cote eau (m)'].to_numpy()+.1;ref.loc[0,'usage']='calage';ref.loc[1,'usage']='limite';ref.loc[2,'q_amont']=999.;rows,stats=compare_reference19(h,ref,tr['sections']);s=stats.iloc[0]
+    ck('points de limite et calage exclus',s['Contrôles attendus']==6);ck('débit non apparié explicite',s['Contrôles appariés']==5 and rows.appariement.eq('Non apparié').sum()==1);ck('biais signé',np.isclose(s['Biais (m)'],-.1));ck('RMSE et MAE',np.isclose(s['RMSE (m)'],.1) and np.isclose(s['MAE (m)'],.1));ck('couverture',np.isclose(s['Couverture (%)'],100*5/6));
+    try:validate_reference19(pd.concat([ref,ref.iloc[:1]]));ck('doublons refusés',False)
+    except ValueError:ck('doublons refusés',True)
+    invalid=h.copy();invalid.loc[3,'État']='Échec';r,_=compare_reference19(invalid,ref,tr['sections']);ck('échec hydraulique exclu',r.appariement.eq('État hydraulique invalide').sum()==1)
+    meta={'source':'Fictif','type':'Synthétique','confirmation':'oui'};saved=(signature19(adv,ref,meta),ref,meta,(rows,stats));state={'result17':adv,'result19':saved};ck('signature valide',current19(tr,p,state) is not None);ck('signature projet modifié',current19(tr,dict(p,Q=21),state) is None);ck('export classeur',zipfile.is_zipfile(io.BytesIO(validation_excel19(saved))))
+    return pd.DataFrame(checks)
+
+
+def all_tests19():return pd.concat([all_tests18(),v19_tests()],ignore_index=True)
+
+
+def report_validation19(pdf,p,state):
+    from matplotlib.figure import Figure
+    import textwrap
+    val=current19(state.get('troncon11'),p,state);bench=state.get('benchmark19')
+    if not val and bench is None:return
+    f=Figure(figsize=(8.27,11.69));f.text(.09,.95,'Validation scientifique | V19',fontsize=18,weight='bold',color='#123c43');y=.89
+    if bench is not None:
+        f.text(.09,y,'Cas synthétiques indépendants',fontsize=12,weight='bold');y-=.035
+        for row in bench[0].to_dict('records'):
+            f.text(.09,y,f"{row['Cas']} : écart max {row['Erreur max (m)']*1000:.4g} mm ; {'OK' if row['Réussi'] else 'Échec'}",fontsize=10);y-=.03
+        y-=.035
+    if val:
+        _,_,meta,(rows,stats)=val;s=stats.iloc[0];f.text(.09,y,'Comparaison externe – déclaration utilisateur',fontsize=12,weight='bold');y-=.035
+        for line in textwrap.wrap(str(meta.get('type',''))+' | '+str(meta.get('source','')),90)[:7]:f.text(.09,y,line,fontsize=9);y-=.025
+        f.text(.09,y,f"Contrôles appariés : {s['Contrôles appariés']}/{s['Contrôles attendus']} ; RMSE = {s['RMSE (m)']:.4g} m ; biais = {s['Biais (m)']:.4g} m",fontsize=10);y-=.06
+    f.text(.09,y,'Limites',fontsize=11,weight='bold');y-=.03
+    f.text(.09,y,'\n'.join(textwrap.wrap(VALID19_LIMITS,100)),fontsize=9,va='top',linespacing=1.5);pdf.savefig(f)
