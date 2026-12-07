@@ -1,1 +1,421 @@
+name: Audit fonctionnel FluvioRestore
+
+'on':
+  push:
+    branches: [main]
+    paths:
+      - 'HydroRestore_public/**'
+      - '.github/workflows/audit_fluviorestore.yml'
+  workflow_dispatch:
+    inputs:
+      test_public:
+        description: Tester également le site Streamlit public
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PYTHONPATH: ${{ github.workspace }}/HydroRestore_public
+      MPLBACKEND: Agg
+      TEST_PUBLIC: ${{ inputs.test_public && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Installer les vraies dépendances
+        run: |
+          mkdir -p qa_artifacts qa_tests
+          python -m pip install -r HydroRestore_public/requirements.txt pytest playwright
+          python -m pip freeze > qa_artifacts/dependances.txt
+          python -c "import hydrorestore_core as c; print('VERSION CORE:', c.VERSION)"
+      - name: Installer Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Préparer les tests (sans modifier l'application)
+        run: |
+          cat > qa_tests/test_fluvio_contracts.py <<'PYTEST_EOF'
+          import json
+          from pathlib import Path
+          import hydrorestore_core as c
+
+
+          def test_scientific_suite():
+              run = getattr(c, 'all_tests292', None) or getattr(c, 'all_tests291', None) or c.all_tests29
+              rows = run()
+              rows.to_csv('qa_artifacts/tests_numeriques.csv', index=False)
+              assert rows['Réussi'].all(), rows.loc[~rows['Réussi']].to_string(index=False)
+
+
+          def test_preserve_settings_on_save_after_edit():
+              p, extra = c.new_reach291()
+              s = dict(project6=p, rev6=0, **extra)
+              tr = s['troncon11']
+              gid = c.reach_geometry_id(tr)
+              cfg = c.config17(tr['sections'], {'mode': 'cote', 'stage': 101.8})
+              obj = c.config28({'q': p['Q'], 'targets': {'velocity': {'mode': 'Maximum après', 'value': 1.2}}})
+              s['config17saved'] = (gid, cfg)
+              s['config28saved'] = (gid, obj)
+              c.morph25_commit(s, c.morph25_preview(tr, c.morph25_params('Mouille', 200, 320, .3, .5, .8)))
+              saved = c.workspace_bytes(p, s)
+              _, extra = c.read_workspace(saved)
+              # The settings may be flagged for explicit revalidation, but must not be lost.
+              hydro = extra.get('config17saved') or extra.get('config17pending')
+              objectives = extra.get('config28saved') or extra.get('config28pending')
+              assert hydro and objectives, 'Sauvegarde après intervention : réglages hydrauliques ou objectifs perdus.'
+              assert hydro[1]['mode'] == 'cote' and hydro[1]['stage'] == 101.8
+              assert objectives[1]['targets']['velocity']['value'] == 1.2
+          PYTEST_EOF
+          cat > qa_tests/test_fluvio_ui.py <<'PYTEST_EOF'
+          import json
+          from pathlib import Path
+          import pytest
+          from streamlit.testing.v1 import AppTest
+          import app as ui
+          import hydrorestore_core as c
+
+          APP = Path(ui.__file__).resolve()
+          PAGES = [item[0] for _, _, items in ui.NAV16 for item in items]
+
+
+          def clean(at):
+              # The application's generic exception handler converts failures to st.error.
+              # Merely checking at.exception would therefore produce false positives.
+              errors = [str(x.value) for x in at.error]
+              exceptions = [str(x) for x in at.exception]
+              assert not errors and not exceptions, '\n'.join(errors + exceptions)
+              return at
+
+
+          def new_at(page='Accueil', fixture='empty'):
+              at = AppTest.from_file(str(APP), default_timeout=120)
+              at.session_state['hr_page'] = page
+              at.session_state['hr16_mode'] = 'Expert'
+              if fixture != 'empty':
+                  p, extra = c.territory22_example() if fixture == 'gis' else c.new_reach291()
+                  for k, v in dict(project6=p, rev6=0, **extra).items():
+                      at.session_state[k] = v
+              if fixture == 'network':
+                  at.session_state['network29'] = c.example29()
+              return clean(at.run())
+
+
+          def click(at, key):
+              b = at.button(key=key)
+              assert not b.disabled, f'Bouton désactivé : {key}'
+              return clean(b.click().run())
+
+
+          def nav(at, page):
+              return click(at, 'hr16nav' + page)
+
+
+          @pytest.mark.parametrize('page', PAGES)
+          @pytest.mark.parametrize('fixture', ['empty', 'reach'])
+          def test_open_every_page(page, fixture):
+              new_at(page, fixture)
+
+
+          @pytest.mark.parametrize('page', ['Territoire V22', 'Cartographie V15', 'Reméandrage V23', 'Vue 3D V24'])
+          def test_gis_pages(page):
+              new_at(page, 'gis')
+
+
+          def test_network_example():
+              at = new_at('Réseau V29', 'network')
+              assert len(at.session_state['network29']['edges']) == 4
+
+
+          def open_demo():
+              at = new_at()
+              click(at, 'home291example')
+              tr = at.session_state['troncon11']
+              assert len(tr['sections']) == 5
+              assert all(x['avant'] == x['apres'] for x in tr['sections'])
+              assert at.session_state['hr_page'] == 'Restauration V22'
+              return at
+
+
+          def test_first_simulation_and_exports():
+              at = open_demo()
+              click(at, 'flow22Évaluation V28')
+              click(at, 'quick291run')
+              r = at.session_state['result28'][2]
+              assert r[2]['État'].eq('OK').all()
+              assert len(r[2]) == 10
+              nav(at, 'Exports et sauvegarde')
+              click(at, 'reportprepare16')
+              assert at.session_state['report20'][1].startswith(b'%PDF')
+              click(at, 'zip10')
+              assert at.session_state['zip20'][1].startswith(b'PK')
+
+
+          def test_restauration_recalcul_direct():
+              at = open_demo()
+              initial = at.session_state['troncon11']
+              nav(at, 'Morphologie V25')
+              click(at, 'm25previewbutton')
+              click(at, 'm25apply')
+              modified = at.session_state['troncon11']
+              assert modified != initial
+              assert all(x['avant'] == y['avant'] for x, y in zip(initial['sections'], modified['sections']))
+              click(at, 'flow22Évaluation V28')
+              # V29.1 blocks here. This is a desired acceptance criterion, not a bypass.
+              click(at, 'quick291run')
+              r = at.session_state['result28'][2]
+              assert len(r[2]) == 10 and r[2]['État'].eq('OK').all()
+              nav(at, 'Morphologie V25')
+              click(at, 'm25undo')
+              assert at.session_state['troncon11'] == initial
+
+
+          def test_change_shared_discharge():
+              at = open_demo()
+              click(at, 'flow22Évaluation V28')
+              click(at, 'quick291run')
+              at.number_input(key='hr8_global_Q').set_value(8.).run()
+              clean(at)
+              assert at.session_state['project6']['Q'] == 8.
+              click(at, 'quick291run')
+              assert at.session_state['config28saved'][1]['q'] == 8.
+              assert at.session_state['result28'][2][2]['État'].eq('OK').all()
+
+
+          def by_label(at, label):
+              matches = [b for b in at.button if b.label == label]
+              assert len(matches) == 1, f'Bouton introuvable ou ambigu : {label}'
+              assert not matches[0].disabled
+              return clean(matches[0].click().run())
+
+
+          def test_advanced_hydraulics_and_sediment():
+              at = new_at('Hydraulique V17', 'reach')
+              by_label(at, 'Calculer les lignes d’eau avancées')
+              assert at.session_state['result17'][2]['État'].eq('OK').all()
+              nav(at, 'Sédiments V18')
+              by_label(at, 'Calculer le diagnostic sédimentaire')
+              assert len(at.session_state['result18'][3][0]) > 0
+
+
+          def test_reference_cases():
+              at = new_at('Validation V19', 'reach')
+              click(at, 'bench19')
+              assert at.session_state['benchmark19'][0]['Réussi'].all()
+
+
+          def test_annex_calculation():
+              at = new_at('Annexes V26', 'reach')
+              click(at, 'a26run')
+              curve = at.session_state['annex26result'][5]
+              assert curve['Charge entrée (m)'].notna().any()
+
+
+          def test_sediment_mass_balance():
+              at = new_at('Bilan sédimentaire V27', 'reach')
+              cb = next(x for x in at.checkbox if x.key and x.key.startswith('s27confirm'))
+              clean(cb.check().run())
+              click(at, 's27run')
+              summary = at.session_state['result27'][3]
+              assert len(summary) == 2
+              assert summary['Résidu global (kg)'].abs().max() < 1e-6
+
+
+          def test_3d_build_and_export():
+              at = new_at('Vue 3D V24', 'gis')
+              clean(at.checkbox(key='v24wet').uncheck().run())
+              click(at, 'v24compute')
+              meshes, _ = at.session_state['mesh24result'][1]
+              assert len(meshes) == 2 and all(len(m['faces']) for m in meshes)
+              click(at, 'v24prepareexport')
+              assert at.session_state['mesh24download'][2].startswith(b'PK')
+
+
+          def test_add_network_channel_with_coordinates():
+              at = new_at('Réseau V29')
+              mode = next(x for x in at.radio if x.key and x.key.startswith('n29mode'))
+              clean(mode.set_value('Coordonnées').run())
+              box = next(x for x in at.text_area if x.key and x.key.startswith('n29coords'))
+              clean(box.input('-1.40000,43.36000\n-1.40000,43.36100').run())
+              by_label(at, 'Enregistrer ce chenal')
+              assert len(at.session_state['network29']['edges']) == 1
+          PYTEST_EOF
+          cat > qa_tests/test_fluvio_browser.py <<'PYTEST_EOF'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          import urllib.request
+          from pathlib import Path
+          import pytest
+          from playwright.sync_api import sync_playwright, expect
+
+          OUT = Path('qa_artifacts').resolve()
+          OUT.mkdir(exist_ok=True)
+
+
+          @pytest.fixture(scope='session')
+          def local_url():
+              log = (OUT / 'streamlit.log').open('w', encoding='utf-8')
+              proc = subprocess.Popen([sys.executable, '-m', 'streamlit', 'run',
+                  'HydroRestore_public/app.py', '--server.headless=true', '--server.port=8501',
+                  '--browser.gatherUsageStats=false'], stdout=log, stderr=subprocess.STDOUT)
+              try:
+                  for _ in range(90):
+                      if proc.poll() is not None:
+                          raise RuntimeError('Streamlit s’est arrêté, voir streamlit.log')
+                      try:
+                          with urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=2) as res:
+                              if res.status == 200:
+                                  break
+                      except OSError:
+                          pass
+                      time.sleep(1)
+                  else:
+                      raise RuntimeError('Streamlit ne démarre pas, voir streamlit.log')
+                  yield 'http://127.0.0.1:8501'
+              finally:
+                  proc.terminate()
+                  try: proc.wait(timeout=10)
+                  except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+                  log.close()
+
+
+          @pytest.fixture
+          def browser():
+              with sync_playwright() as pw:
+                  br = pw.chromium.launch(headless=True)
+                  yield br
+                  br.close()
+
+
+          def button(page, name):
+              return page.get_by_role('button', name=re.compile(name)).first
+
+
+          def check_page(page):
+              for selector in ('[data-testid="stException"]',):
+                  assert page.locator(selector).count() == 0, page.locator(selector).all_text_contents()
+              for text in ('Cette action n’a pas abouti', 'Mise à jour incomplète', 'This app has encountered an error'):
+                  assert not page.get_by_text(text, exact=False).first.is_visible(), text
+
+
+          def capture(page, name):
+              page.screenshot(path=str(OUT / (name + '.png')), full_page=True, timeout=30000)
+              check_page(page)
+
+
+          def ready(page, url):
+              page.goto(url, wait_until='domcontentloaded', timeout=90000)
+              wake = page.get_by_role('button', name=re.compile('get this app back up', re.I))
+              if wake.count() and wake.first.is_visible():
+                  wake.first.click()
+              expect(button(page, 'Ouvrir l.exemple sans SIG')).to_be_visible(timeout=120000)
+              check_page(page)
+
+
+          def run_flow(browser, url, tag, restore=True):
+              context = browser.new_context(viewport={'width': 1440, 'height': 1000}, accept_downloads=True)
+              page = context.new_page()
+              messages = []
+              page.on('pageerror', lambda error: messages.append(str(error)))
+              page.on('console', lambda message: messages.append(message.text) if message.type == 'error' else None)
+              context.tracing.start(screenshots=True, snapshots=True)
+              try:
+                  ready(page, url)
+                  capture(page, tag + '_01_accueil')
+                  button(page, 'Ouvrir l.exemple sans SIG').click()
+                  expect(button(page, 'Calculer avant / après le tronçon')).to_be_visible(timeout=60000)
+                  capture(page, tag + '_02_exemple')
+                  if restore:
+                      button(page, 'Interventions longitudinales').click()
+                      expect(button(page, 'Prévisualiser l.intervention')).to_be_visible(timeout=60000)
+                      button(page, 'Prévisualiser l.intervention').click()
+                      expect(button(page, 'Appliquer au scénario restauré')).to_be_visible(timeout=60000)
+                      capture(page, tag + '_03_previsualisation')
+                      button(page, 'Appliquer au scénario restauré').click()
+                      expect(button(page, 'Annuler la dernière intervention')).to_be_visible(timeout=60000)
+                      capture(page, tag + '_04_intervention')
+                      button(page, 'Recalculer l.hydraulique').click()
+                  else:
+                      button(page, 'Calculer avant / après le tronçon').click()
+                  # Do not silently reset stale settings: direct recalculation must be available.
+                  try:
+                      expect(button(page, '^Calculer avant / après$')).to_be_visible(timeout=30000)
+                  except AssertionError:
+                      capture(page, tag + '_05_blocage_simulation')
+                      raise
+                  button(page, '^Calculer avant / après$').click()
+                  expect(page.get_by_text('Sections-scénarios résolues', exact=True).first).to_be_visible(timeout=120000)
+                  capture(page, tag + '_05_resultats')
+                  button(page, '06 · Rapport').click()
+                  expect(button(page, 'Sauvegarder le projet JSON complet')).to_be_visible(timeout=60000)
+                  with page.expect_download(timeout=60000) as item:
+                      button(page, 'Sauvegarder le projet JSON complet').click()
+                  path = OUT / (tag + '_projet.json')
+                  item.value.save_as(str(path))
+                  data = json.loads(path.read_text(encoding='utf-8'))
+                  assert 'troncon11' in data, 'Le projet téléchargé ne contient pas le tronçon.'
+                  capture(page, tag + '_06_sauvegarde')
+                  # Reopen through the actual upload widget, not a Python-only round trip.
+                  button(page, '01 · Créer / ouvrir').click()
+                  expect(page.get_by_text('Reprendre un projet', exact=True)).to_be_visible(timeout=60000)
+                  page.get_by_label('Je confirme le remplacement du projet actuel', exact=True).check()
+                  page.locator('input[type="file"]').first.set_input_files(str(path))
+                  button(page, 'Ouvrir la sauvegarde').click()
+                  expect(page.get_by_text('TRONÇON ACTIF', exact=False).first).to_be_visible(timeout=60000)
+                  capture(page, tag + '_07_reouverture')
+              finally:
+                  try: page.screenshot(path=str(OUT / (tag + '_fin.png')), full_page=True, timeout=10000)
+                  except Exception: pass
+                  (OUT / (tag + '_console.txt')).write_text('\n'.join(messages), encoding='utf-8')
+                  context.tracing.stop(path=str(OUT / (tag + '_trace.zip')))
+                  context.close()
+
+
+          def test_local_browser_basic(browser, local_url):
+              run_flow(browser, local_url, 'local_base', restore=False)
+
+
+          def test_local_browser_restore(browser, local_url):
+              run_flow(browser, local_url, 'local_restauration')
+
+
+          def test_mobile_home(browser, local_url):
+              context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+              page = context.new_page()
+              try:
+                  ready(page, local_url)
+                  capture(page, 'mobile_accueil')
+              finally:
+                  context.close()
+
+
+          @pytest.mark.skipif(os.environ.get('TEST_PUBLIC') != 'true', reason='Test public réservé au lancement manuel')
+          def test_public_browser(browser):
+              run_flow(browser, 'https://fluviorestore.streamlit.app', 'public')
+          PYTEST_EOF
+      - name: Tests scientifiques et contrats de sauvegarde
+        if: success() || failure()
+        run: python -m pytest -vv qa_tests/test_fluvio_contracts.py --junitxml=qa_artifacts/contrats.xml
+      - name: Test de toutes les pages et interactions Streamlit AppTest
+        if: success() || failure()
+        run: python -m pytest -vv qa_tests/test_fluvio_ui.py --junitxml=qa_artifacts/interface.xml
+      - name: Tests en vrai navigateur Chromium
+        if: success() || failure()
+        run: python -m pytest -vv qa_tests/test_fluvio_browser.py --junitxml=qa_artifacts/navigateur.xml
+      - name: Récupérer les rapports, captures et traces même en cas d'échec
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-fonctionnel-${{ github.run_id }}
+          path: qa_artifacts/
+          if-no-files-found: warn
+          retention-days: 14
 
