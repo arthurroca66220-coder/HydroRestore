@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '6.1.1'
+VERSION = '7.0'
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
 LIMITS = ('Modèle 1D permanent et uniforme, non calibré. Pas de remous, de propagation de crue, '
           'de transport solide calculé ni de diagnostic biologique. Les profils de démonstration sont fictifs. '
@@ -891,6 +891,197 @@ def dashboard_fig(a,b,h=None):
     return fig
 
 
+# --- V7 : atelier de restauration et terrassement ---
+
+def rebuild_profile(s,x,z,left=None,right=None,source='Scénario édité V7',**params):
+    return make_profile(x,z,s.left if left is None else left,s.right if right is None else right,
+        params.get('n',s.n),params.get('nf',s.nf),params.get('nright',s.nright),params.get('I',s.I),source,s.connected)
+
+
+def local_reprofile(s,x1,x2):
+    """Replace a portion of the section by a straight slope between its two existing ends."""
+    if not s.x[0]<=x1<x2<=s.x[-1]: raise ValueError('Intervalle de reprofilage hors du levé ou nul.')
+    x=np.unique(np.r_[s.x,x1,x2]); z=np.interp(x,s.x,s.z)
+    mask=(x>=x1)&(x<=x2); z[mask]=np.interp(x[mask],[x1,x2],np.interp([x1,x2],s.x,s.z))
+    return rebuild_profile(s,x,z,source='Scénario V7 – reprofilage')
+
+
+def local_bench(s,x1,x2,x3,x4,level):
+    """Flat bench between x2 and x3, linear connections at the outer anchors."""
+    if not s.x[0]<=x1<x2<x3<x4<=s.x[-1] or not np.isfinite(level): raise ValueError('Quatre abscisses strictement croissantes dans le levé et une cote finie sont nécessaires.')
+    x=np.unique(np.r_[s.x,x1,x2,x3,x4]); z=np.interp(x,s.x,s.z); mask=(x>=x1)&(x<=x4)
+    z[mask]=np.interp(x[mask],[x1,x2,x3,x4],[np.interp(x1,s.x,s.z),level,level,np.interp(x4,s.x,s.z)])
+    return rebuild_profile(s,x,z,source='Scénario V7 – banquette')
+
+
+def local_cap(s,x1,x2,level):
+    """Lower ground above a target within a bounded interval; insert exact intersections."""
+    if not s.x[0]<=x1<x2<=s.x[-1] or not np.isfinite(level): raise ValueError('Intervalle ou cote d’arasement invalide.')
+    if max(np.interp([x1,x2],s.x,s.z))>level+1e-9: raise ValueError('Les deux extrémités doivent être à la cote cible ou en dessous pour éviter une rupture verticale.')
+    x=np.unique(np.r_[s.x,x1,x2]); z=np.interp(x,s.x,s.z); cross=[]
+    for i in range(len(x)-1):
+        if x1<=x[i] and x[i+1]<=x2 and (z[i]-level)*(z[i+1]-level)<0:
+            cross.append(x[i]+(x[i+1]-x[i])*(level-z[i])/(z[i+1]-z[i]))
+    x=np.unique(np.r_[x,cross]); z=np.interp(x,s.x,s.z); mask=(x>=x1)&(x<=x2); z[mask]=np.minimum(z[mask],level)
+    return rebuild_profile(s,x,z,source='Scénario V7 – arasement')
+
+
+def local_bed(s,amount):
+    """Raise/lower the bed using a piecewise linear envelope zero at the channel boundaries."""
+    mid=(s.left+s.right)/2; x=np.unique(np.r_[s.x,s.left,mid,s.right]); z=np.interp(x,s.x,s.z)
+    z+=amount*np.interp(x,[s.x[0],s.left,mid,s.right,s.x[-1]],[0,0,1,0,0])
+    return rebuild_profile(s,x,z,source='Scénario V7 – modification du fond')
+
+
+def earthwork(a,b):
+    """Exact piecewise-linear cut/fill areas on the common x-domain; no extrapolation."""
+    lo=max(a.x[0],b.x[0]); hi=min(a.x[-1],b.x[-1])
+    if hi<=lo: raise ValueError('Les profils ne partagent aucune emprise transversale.')
+    x=np.unique(np.r_[lo,hi,[v for v in a.x if lo<v<hi],[v for v in b.x if lo<v<hi]])
+    delta=np.interp(x,b.x,b.z)-np.interp(x,a.x,a.z); cross=[]
+    for i in range(len(x)-1):
+        if delta[i]*delta[i+1]<0: cross.append(x[i]-delta[i]*(x[i+1]-x[i])/(delta[i+1]-delta[i]))
+    x=np.unique(np.r_[x,cross]); za=np.interp(x,a.x,a.z); zb=np.interp(x,b.x,b.z); delta=zb-za
+    dx=np.diff(x); fill=float(np.sum(dx*(np.maximum(delta[:-1],0)+np.maximum(delta[1:],0))/2)); cut=float(np.sum(dx*(np.maximum(-delta[:-1],0)+np.maximum(-delta[1:],0))/2))
+    return dict(x=x,za=za,zb=zb,cut=cut,fill=fill,net=fill-cut,width=float(hi-lo),same_extent=bool(np.allclose([a.x[0],a.x[-1]],[b.x[0],b.x[-1]],rtol=0,atol=1e-8)))
+
+
+def earthwork_fig(a,b):
+    e=earthwork(a,b); x=e['x']; za=e['za']; zb=e['zb']; fig=go.Figure()
+    for sign,label,color in [(-1,'Déblai','rgba(196,115,53,.42)'),(1,'Remblai','rgba(36,151,126,.38)')]:
+        xs=[];zs=[]
+        for i in range(len(x)-1):
+            if sign*((zb[i]-za[i])+(zb[i+1]-za[i+1]))>1e-10:
+                xs.extend([x[i],x[i+1],x[i+1],x[i],x[i],None]);zs.extend([za[i],za[i+1],zb[i+1],zb[i],za[i],None])
+        if xs:fig.add_scatter(x=xs,y=zs,mode='lines',line=dict(width=0),fill='toself',fillcolor=color,name=label,hoverinfo='skip')
+    fig.add_scatter(x=a.x,y=a.z,name='État initial',mode='lines',line=dict(color=COLORS['Avant'],dash='dash',width=2))
+    fig.add_scatter(x=b.x,y=b.z,name='Proposition',mode='lines+markers',line=dict(color=COLORS['Après'],width=2.5),marker=dict(size=4))
+    fig.update_layout(height=380,xaxis_title='Distance transversale (m)',yaxis_title='Cote (m)',legend=dict(orientation='h',y=1.04),margin=dict(t=35,b=45)); return fig
+
+
+def earthwork_panel(st,a,b,key):
+    st.caption('Calcul uniquement sur l’emprise commune, avec les mêmes origines horizontale et verticale. Surfaces géométriques, hors foisonnement et tassement.')
+    aligned=st.checkbox('Je confirme que les deux profils utilisent le même repère x et z',key='aligned7'+key)
+    if not aligned:return
+    try:e=earthwork(a,b)
+    except ValueError as exc:st.warning(str(exc));return
+    if not e['same_extent']:st.warning('Emprises différentes : bilan partiel, limité à leur intersection.')
+    cols=st.columns(3)
+    for col,name,k in zip(cols,['Déblai','Remblai','Solde remblai − déblai'],['cut','fill','net']):col.metric(name,f'{e[k]:.2f} m²')
+    st.caption(f"Emprise commune : {e['width']:.2f} m. Surface en m² = volume théorique par mètre longitudinal (m³/m).")
+    st.plotly_chart(earthwork_fig(a,b),width='stretch',key='earthfig7'+key)
+    frame=pd.DataFrame({'x (m)':e['x'],'z avant (m)':e['za'],'z après (m)':e['zb'],'écart après-avant (m)':e['zb']-e['za']})
+    cols=st.columns(2)
+    cols[0].download_button('Exporter les écarts topographiques CSV',frame.to_csv(index=False,sep=';'),'terrassement_profil.csv','text/csv',key='earthcsv7'+key)
+    summary=pd.DataFrame([{'Emprise commune (m)':e['width'],'Déblai (m²)':e['cut'],'Remblai (m²)':e['fill'],'Solde (m²)':e['net'],'Emprise intégrale':e['same_extent']}])
+    cols[1].download_button('Exporter le bilan de terrassement CSV',summary.to_csv(index=False,sep=';'),'bilan_terrassement.csv','text/csv',key='earthsum7'+key)
+    if e['same_extent'] and st.checkbox('Estimer un volume pour une section supposée constante',key='vol7'+key):
+        length=st.number_input('Longueur hypothétique du tronçon (m)',1.,100000.,100.,key='length7'+key)
+        cols=st.columns(2);cols[0].metric('Déblai estimé',f"{e['cut']*length:,.1f} m³");cols[1].metric('Remblai estimé',f"{e['fill']*length:,.1f} m³")
+        st.warning('Extrapolation d’un seul profil en travers : ni cubature réelle ni estimation de chantier. Des sections successives sont nécessaires pour une estimation fiable.')
+
+
+def editor7(st,p,rev):
+    st.header('Atelier de restauration hydromorphologique')
+    st.caption('Construisez un brouillon par interventions successives. Le scénario Après du projet ne change qu’à la validation finale.')
+    a,b=p['avant'],p['apres']; Q,d50,tc=p['Q'],p['d50'],p['tc']
+    signature=(a,b)
+    state=st.session_state.get('editor7')
+    if state is None or state['signature']!=signature:
+        state={'signature':signature,'base':a,'draft':a,'steps':[],'serial':0};st.session_state.editor7=state
+    c1,c2,c3=st.columns(3)
+    if c1.button('Repartir de l’état initial',width='stretch',key='reset7a'):
+        state.update(base=a,draft=a,steps=[],serial=state['serial']+1);st.rerun()
+    if c2.button('Repartir du scénario Après',width='stretch',key='reset7b'):
+        state.update(base=b,draft=b,steps=[],serial=state['serial']+1);st.rerun()
+    if c3.button('Annuler la dernière action',width='stretch',disabled=not state['steps'],key='undo7'):
+        state['draft']=state['steps'].pop()[0];state['serial']+=1;st.rerun()
+    s=state['draft']; key=str(rev)+'_'+str(state['serial']); st.caption(f"{len(state['steps'])} intervention(s) dans le brouillon. Départ : {state['base'].source}")
+    actions=['Élargir le lit','Reprofiler une berge','Créer une banquette','Araser un relief ou une digue','Rehausser ou abaisser le fond','Modifier les rugosités et la pente','Modifier les points manuellement']
+    action=st.selectbox('Intervention',actions,key='action7')
+    side='Gauche'; candidate=None
+    try:
+        if action=='Élargir le lit':
+            value=st.slider('Augmentation de la largeur entre berges (%)',0.,100.,20.,5.,key='wide7'+key);candidate=modify_profile(s,'Élargir le lit (%)',value);detail=f'Élargissement +{value:g} %'
+        elif action=='Rehausser ou abaisser le fond':
+            value=st.slider('Variation maximale au centre du lit (m)',-2.,2.,.3,.05,key='bed7'+key);candidate=local_bed(s,value);detail=f'Fond {value:+g} m'
+        elif action in ['Reprofiler une berge','Créer une banquette','Araser un relief ou une digue']:
+            side=st.radio('Rive de départ',['Gauche','Droite'],horizontal=True,key='side7'); span=s.right-s.left
+            if side=='Gauche':
+                start=max(s.x[0],s.left-span*.4); end=s.left+span*.25
+            else:
+                start=s.right-span*.25; end=min(s.x[-1],s.right+span*.4)
+            if action=='Créer une banquette':
+                vals=np.linspace(start,end,4);cols=st.columns(4); labels=['Ancrage x1','Début plat x2','Fin plat x3','Ancrage x4']; positions=[col.number_input(l+' (m)',value=float(v),key='bench7'+side+key+str(i)) for i,(col,l,v) in enumerate(zip(cols,labels,vals))]
+                level=st.number_input('Cote de la banquette (m)',value=float(np.interp(s.left if side=='Gauche' else s.right,s.x,s.z)-.2),key='benchlevel7'+side+key)
+                candidate=local_bench(s,*positions,level);detail=f'Banquette {side.lower()}, cote {level:g} m, x={positions[1]:g} à {positions[2]:g} m'
+            else:
+                if action=='Araser un relief ou une digue':
+                    # Defaults remain bounded; user sets the actual crest interval.
+                    start,end=(s.x[0],s.left) if side=='Gauche' else (s.right,s.x[-1])
+                cols=st.columns(2);x1=cols[0].number_input('Début x (m)',value=float(start),key='x1'+action+side+key);x2=cols[1].number_input('Fin x (m)',value=float(end),key='x2'+action+side+key)
+                if action=='Reprofiler une berge':
+                    candidate=local_reprofile(s,x1,x2);detail=f'Reprofilage {side.lower()}, x={x1:g} à {x2:g} m'; st.caption('La portion est remplacée par une pente rectiligne entre les deux points d’ancrage.')
+                else:
+                    level=st.number_input('Cote maximale conservée (m)',value=float(max(np.interp([start,end],s.x,s.z))),key='cap7'+side+key);candidate=local_cap(s,x1,x2,level);detail=f'Arasement x={x1:g} à {x2:g} m, cote {level:g} m'
+        elif action=='Modifier les rugosités et la pente':
+            cols=st.columns(4); n,nf,nr=[col.number_input(label,.01,.3,float(val),step=.005,format='%.3f',key='rug7'+key+str(i)) for i,(col,label,val) in enumerate(zip(cols,['Manning mineur','Manning gauche','Manning droite'],[s.n,s.nf,s.nright]))];I=cols[3].number_input('Pente (m/m)',.00001,.1,float(s.I),step=.0001,format='%.5f',key='slope7'+key)
+            candidate=rebuild_profile(s,s.x,s.z,n=n,nf=nf,nright=nr,I=I,source='Scénario V7 – rugosités et pente');detail=f'Rugosités {n:g}/{nf:g}/{nr:g}, pente {I:g}'
+        else:
+            f=st.data_editor(section_frame(s),num_rows='dynamic',key='points7'+key,hide_index=True,width='stretch');cols=st.columns(2);l=cols[0].number_input('Limite gauche (m)',value=s.left,key='left7'+key);r=cols[1].number_input('Limite droite (m)',value=s.right,key='right7'+key)
+            candidate=rebuild_profile(s,f.x,f.z,l,r,source='Scénario V7 – points édités');detail='Modification manuelle des points et limites'
+        if candidate is not None:
+            # Keep source provenance on the baseline, rather than advertising a field survey for an edited profile.
+            st.subheader('Aperçu de l’intervention')
+            st.plotly_chart(overlay_fig(s,candidate),width='stretch',key='preview7');st.caption('Avant : brouillon actuel. Après : proposition non encore appliquée.')
+            try:
+                immediate=compare(s,candidate,Q,d50,tc);cols=st.columns(3)
+                for col,k,unit in zip(cols,['Hauteur max (m)','Vitesse moyenne (m/s)','Contrainte mineure (Pa)'],['m','m/s','Pa']):
+                    col.metric(k,f'{immediate.loc[k,"Après"]:.2f} {unit}',f'{immediate.loc[k,"Écart"]:+.2f} {unit}',delta_color='off')
+            except ValueError as exc:st.warning('Aperçu hydraulique indisponible : '+str(exc))
+            if st.button('Ajouter cette intervention au brouillon',type='primary',disabled=len(state['steps'])>=30,key='add7'):
+                state['steps'].append((s,detail));state['draft']=candidate;state['serial']+=1;st.rerun()
+    except (ValueError,TypeError,KeyError) as exc:st.warning(str(exc))
+    st.divider();st.subheader('Bilan cumulé du brouillon')
+    st.plotly_chart(overlay_fig(a,s),width='stretch',key='cumulative7');st.caption('Avant : état initial du projet. Après : brouillon cumulé.')
+    if state['steps']:
+        hist=pd.DataFrame({'Étape':range(1,len(state['steps'])+1),'Intervention':[item[1] for item in state['steps']]});st.dataframe(hist,hide_index=True,width='stretch');st.download_button('Exporter le journal des interventions',hist.to_csv(index=False,sep=';'),'journal_restauration.csv','text/csv',key='hist7')
+    try:
+        d=compare(a,s,Q,d50,tc);cols=st.columns(3)
+        for col,k in zip(cols,['Hauteur max (m)','Vitesse moyenne (m/s)','Contrainte mineure (Pa)']):col.metric(k,f'{d.loc[k,"Après"]:.2f}',f'{d.loc[k,"Écart"]:+.2f}',delta_color='off')
+        st.caption(f'Comparaison à Q = {Q:g} m³/s. Deltas absolus (après − avant) ; aucune indication automatique de bénéfice écologique.')
+    except ValueError as exc:st.warning('Comparaison hydraulique indisponible : '+str(exc))
+    with st.expander('Terrassements : déblai et remblai',expanded=False):earthwork_panel(st,a,s,'draft')
+    st.download_button('Télécharger le brouillon CSV',section_frame(s).to_csv(index=False),'profil_restaure.csv','text/csv',key='draftcsv7')
+    if st.button('Valider le brouillon comme scénario Après',type='primary',key='apply7'):
+        p['apres']=s;st.session_state.rev6+=1;state['signature']=(a,s);st.success('Scénario Après actualisé. Tous les modules utilisent désormais ce profil.');st.rerun()
+
+
+def v7_tests():
+    rows=[]
+    def check(name,value):rows.append({'Test':name,'Réussi':bool(value)})
+    a=default_profile(); b=default_profile(True)
+    e=earthwork(a,a);check('Terrassement nul sur profils identiques',e['cut']==0 and e['fill']==0)
+    # Analytical crossing of two straight lines over [0,2]: 0.5 m² each side.
+    from types import SimpleNamespace
+    s=SimpleNamespace(x=(0.,2.),z=(0.,0.));t=SimpleNamespace(x=(0.,2.),z=(-1.,1.));e=earthwork(s,t)
+    check('Intégration exacte au changement de signe',np.isclose(e['cut'],.5) and np.isclose(e['fill'],.5))
+    t=SimpleNamespace(x=(1.,3.),z=(2.,2.));e=earthwork(s,t);check('Intersection sans extrapolation',np.isclose(e['fill'],2.) and e['width']==1 and not e['same_extent'])
+    try:earthwork(s,SimpleNamespace(x=(3.,4.),z=(0.,0.)));check('Emprise disjointe refusée',False)
+    except ValueError:check('Emprise disjointe refusée',True)
+    e=earthwork(a,b);f=earthwork(b,a);check('Symétrie déblai/remblai',np.isclose(e['cut'],f['fill']) and np.isclose(e['fill'],f['cut']))
+    r=local_reprofile(a,-8,-3);check('Reprofilage conserve les ancrages',np.allclose(np.interp([-8,-3],r.x,r.z),np.interp([-8,-3],a.x,a.z)))
+    check('Reprofilage rectiligne',np.allclose(np.interp(np.linspace(-8,-3,15),r.x,r.z),np.linspace(np.interp(-8,a.x,a.z),np.interp(-3,a.x,a.z),15)))
+    r=local_bench(a,-18,-13,-10,-6,1.8);check('Banquette horizontale et ancrages conservés',np.allclose(np.interp([-13,-12,-10],r.x,r.z),1.8) and np.allclose(np.interp([-18,-6],r.x,r.z),np.interp([-18,-6],a.x,a.z)))
+    pocket=make_profile([-10,-8,-6,-4,-2,0,2,4,8,10],[6,2,4,2,1,0,1,2,3,6],-4,4,.03,.065,.09,.001,'Test')
+    r=local_cap(pocket,-8,-4,3.);check('Arasement : intersections exactes',np.allclose(np.interp([-7,-6,-5],r.x,r.z),3) and np.isclose(earthwork(pocket,r)['cut'],1))
+    try:local_cap(pocket,-8,-4,1.);check('Arasement discontinu refusé',False)
+    except ValueError:check('Arasement discontinu refusé',True)
+    r=local_bed(a,.2);check('Fond : variation au centre et berges fixes',np.isclose(np.interp(0,r.x,r.z),.2) and np.allclose(np.interp([a.left,a.right],r.x,r.z),np.interp([a.left,a.right],a.x,a.z)))
+    r=local_bench(modify_profile(a,'Élargir le lit (%)',20),-18,-13,-10,-6,1.8);res=reach_result(r,20.,20.,.045);check('Interventions cumulées : conservation du débit',res['Résidu débit (m³/s)']<1e-6)
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -920,7 +1111,7 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V6.1.1</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V7.0</span></div>',unsafe_allow_html=True)
     nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
@@ -996,23 +1187,7 @@ def workspace():
                         try:p[k]=make_profile(candidate.x,candidate.z,l,r,n,nl,nr,I,candidate.source,con);st.session_state.rev6+=1;st.rerun()
                         except ValueError as e:st.error(str(e))
     elif page=='Éditeur de restauration':
-        st.header('Construire un scénario de restauration')
-        st.caption('Modifications géométriques exploratoires ; elles ne constituent pas un projet de travaux. Les deux profils doivent partager le même repère.')
-        s=a if st.radio('Profil de départ',['Avant','Après'],horizontal=True,key='base6')=='Avant' else b
-        action=st.selectbox('Action',['Élargir le lit (%)','Abaisser les banquettes (m)','Rehausser le fond (m)','Augmenter la rugosité mineure (%)','Modifier les points manuellement'])
-        try:
-            if action=='Modifier les points manuellement':
-                f=st.data_editor(section_frame(s),num_rows='dynamic',key='edit6'+str(rev)+str(st.session_state.base6),hide_index=True,width='stretch')
-                l=st.number_input('Limite gauche (m)',value=s.left);r=st.number_input('Limite droite (m)',value=s.right)
-                c=make_profile(f.x,f.z,l,r,s.n,s.nf,s.nright,s.I,'Profil édité (scénario)',s.connected)
-            else:
-                amount=st.slider('Amplitude',0.,100.,20.,step=5.) if '(%)' in action else st.slider('Amplitude (m)',0.,2.,.3,step=.05)
-                c=modify_profile(s,action,amount)
-            st.plotly_chart(overlay_fig(s,c),width='stretch');st.caption('Avant = profil de départ ; Après = proposition éditée.')
-            st.download_button('Télécharger le profil proposé',section_frame(c).to_csv(index=False),'profil_restaure.csv','text/csv')
-            if st.button('Utiliser comme scénario Après',type='primary'):
-                p['apres']=c;st.session_state.rev6+=1;st.rerun()
-        except (ValueError,TypeError) as e:st.warning(str(e))
+        editor7(st,p,rev)
     elif page=='Diagnostic hydraulique':
         st.header('Diagnostic comparatif')
         try:
@@ -1122,6 +1297,8 @@ def workspace():
             try:st.session_state.project6=read_project(f.getvalue());st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
+        with st.expander('Bilan géométrique des terrassements'):
+            earthwork_panel(st,a,b,'report')
         for col,s,name in zip(st.columns(2),[a,b],['avant','apres']):col.download_button('Profil '+name+' CSV',section_frame(s).to_csv(index=False),'profil_'+name+'.csv')
         st.download_button('Graphique des profils PNG',png_profile(a,b),'profils.png','image/png')
         try:
@@ -1129,11 +1306,12 @@ def workspace():
         except ValueError as e:st.warning(str(e))
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**Atelier V7 :** les interventions modifient le profil en travers, pas la dynamique morphologique. Le journal du brouillon est exportable séparément. Les surfaces de terrassement sont intégrées sur l’emprise commune après interpolation linéaire et insertion des croisements ; une estimation de volume suppose une section constante le long du tronçon.')
         st.latex(r'Q=\sqrt{I}\sum_i\frac{A_i R_i^{2/3}}{n_i},\quad R_i=A_i/P_i');st.latex(r'\tau=\rho g R I,\quad \theta=\frac{\tau}{(\rho_s-\rho)gD}')
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
