@@ -1,4 +1,4 @@
-"""FluvioRestore V28 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V29 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '28.0'
+VERSION = '29.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -911,6 +911,7 @@ def workspace_bytes(p,state):
     if tr and sed27 and sed27[0]==reach_geometry_id(tr):archive['sediment27']=config27(tr,sed27[1])
     assessment=state.get('config28saved')
     if tr and assessment and assessment[0]==reach_geometry_id(tr):archive['evaluation28']=config28(assessment[1])
+    if state.get('network29') is not None:archive['network29']=validate29(state['network29'])
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -969,6 +970,7 @@ def read_workspace(raw):
     if 'evaluation28' in data:
         if 'troncon11' not in state:raise ValueError('Évaluation V28 sans tronçon.')
         state['config28saved']=(reach_geometry_id(state['troncon11']),config28(data['evaluation28']))
+    if 'network29' in data:state['network29']=validate29(data['network29'])
     return p,state
 
 
@@ -1064,6 +1066,7 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
             report_validation19(pdf,p,state)
             report_sediment27(pdf,state)
             report28(pdf,state)
+            report29(pdf,state)
     return buf.getvalue()
 
 
@@ -1728,7 +1731,8 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         assessment=current28(state)
         if assessment:
             _,record,result=assessment;z.writestr('evaluation_v28/diagnostic.xlsx',export28(record,result));z.writestr('evaluation_v28/indicateurs.csv',result[0].to_csv(index=False));z.writestr('evaluation_v28/LIRE.txt',LIMITS28)
-        z.writestr('LIRE.txt','FluvioRestore V28 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        if state.get('network29',{}).get('edges'):z.writestr('reseau_v29/reseau.zip',export29(state['network29']))
+        z.writestr('LIRE.txt','FluvioRestore V29 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -4703,3 +4707,285 @@ def v28_tests():
 
 
 def all_tests28():return pd.concat([all_tests27(),v28_tests()],ignore_index=True)
+
+# V29 : graphe fluvial orienté, géométrie et profils par arête. Pas de solveur de réseau.
+LIMITS29 = ('Réseau topologique préparatoire, sans répartition hydraulique des débits. '
+            'Chaque chenal est orienté amont → aval. Les croisements doivent être scindés en nœuds. '
+            'Un seul réseau géographique avec profils avant/après par chenal ; changement de topologie entre scénarios non géré. '
+            'Les modèles historiques sur axe unique restent indépendants. Aucun débit de réseau n’est calculé en V29.')
+
+def empty29():
+    return {'nodes':{},'edges':{},'fictif':False,'source':''}
+
+
+def _id29(value):
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}',value):
+        raise ValueError('Identifiant : 1 à 40 lettres ASCII, chiffres, tirets ou underscores.')
+    return value
+
+
+def _coord29(pt):
+    a=np.asarray(pt,dtype=float)
+    if a.shape!=(2,) or not np.isfinite(a).all() or abs(a[0])>180 or abs(a[1])>85:
+        raise ValueError('Coordonnées WGS84 [longitude, latitude] invalides.')
+    return a.tolist()
+
+
+def _projection29(nodes):
+    from pyproj import CRS, Transformer
+    a=np.asarray(list(nodes.values()),float)
+    lon,lat=a.mean(axis=0)
+    if np.ptp(a[:,0])>180:raise ValueError('Passage de l’antiméridien non pris en charge.')
+    crs=CRS.from_proj4(f'+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m +no_defs')
+    return Transformer.from_crs('EPSG:4326',crs,always_xy=True),Transformer.from_crs(crs,'EPSG:4326',always_xy=True)
+
+
+def _length29(axis):
+    # Même convention de distance que le module SIG existant (projection locale métrique).
+    return float(gis_metrics(axis)[0])
+
+
+def _distance29(a,b):
+    from pyproj import Geod
+    return float(Geod(ellps='WGS84').inv(*a,*b)[2])
+
+
+def _profile29(raw,length):
+    if raw is None:return None
+    tr=troncon_unpack(raw)
+    s=tr['sections']; span=s[-1]['pk_m']-s[0]['pk_m']
+    if abs(s[0]['pk_m'])>.001 or abs(span-length)>max(.1,.001*length):
+        raise ValueError('Les profils doivent commencer au PK 0 et couvrir la longueur du chenal (tolérance 0,1 m ou 0,1 %).')
+    return json.loads(json.dumps(troncon_pack(tr),allow_nan=False))
+
+
+def validate29(net):
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+    if not isinstance(net,dict) or not isinstance(net.get('nodes'),dict) or not isinstance(net.get('edges'),dict):raise ValueError('Format de réseau invalide.')
+    if len(net['nodes'])>100 or len(net['edges'])>60:raise ValueError('60 chenaux et 100 nœuds maximum.')
+    nodes={_id29(k):_coord29(v) for k,v in net['nodes'].items()}
+    edges={}; npts=0; total_profiles=0
+    for k,e in net['edges'].items():
+        _id29(k); u,v=e['u'],e['v']
+        if u not in nodes or v not in nodes or u==v:raise ValueError('Extrémités de chenal invalides ou boucle sur un seul nœud.')
+        a=axis23_checked(e['axis']); npts+=len(a)
+        if npts>20000:raise ValueError('20 000 sommets cartographiques maximum.')
+        if _distance29(a[0],nodes[u])>.01 or _distance29(a[-1],nodes[v])>.01:raise ValueError('Extrémités non raccordées exactement aux nœuds.')
+        a[0]=nodes[u];a[-1]=nodes[v]
+        a=axis23_checked(a); length=_length29(a)
+        if length<1:raise ValueError('Longueur de chenal minimale : 1 m.')
+        prof=_profile29(e.get('profiles'),length)
+        if prof:
+            total_profiles+=sum(len(s['avant']['x'])+len(s['apres']['x']) for s in prof['sections'])
+        if total_profiles>100000:raise ValueError('100 000 points topographiques maximum sur le réseau.')
+        edges[k]={'u':u,'v':v,'axis':a,'profiles':prof,'source':str(e.get('source',''))[:200]}
+    used={e[q] for e in edges.values() for q in ('u','v')}
+    if set(nodes)!=used:raise ValueError('Nœud isolé : chaque nœud doit appartenir à un chenal.')
+    if nodes:
+        fwd,_=_projection29(nodes)
+        xy={k:Point(*fwd.transform(*p)) for k,p in nodes.items()}
+        ids=list(nodes)
+        for i,k in enumerate(ids):
+            for j in ids[:i]:
+                if xy[k].distance(xy[j])<.01:raise ValueError('Deux nœuds sont confondus.')
+        lines={k:LineString(np.column_stack(fwd.transform(*np.asarray(e['axis']).T))) for k,e in edges.items()}
+        if any(not l.is_simple for l in lines.values()):raise ValueError('Chenaux auto-intersectés.')
+        if sum(l.length for l in lines.values())>300000:raise ValueError('Longueur cumulée maximale : 300 km.')
+        for i,k in enumerate(edges):
+            e=edges[k]
+            for j in list(edges)[:i]:
+                o=edges[j]; inter=lines[k].intersection(lines[j])
+                if inter.is_empty:continue
+                common={e['u'],e['v']}&{o['u'],o['v']}
+                if not common or inter.length>1e-6 or not unary_union([xy[n].buffer(.03) for n in common]).covers(inter):
+                    raise ValueError(f'Croisement ou recouvrement non raccordé : {j} / {k}. Scinder les chenaux au nœud avant de les relier.')
+    # Tri topologique (les cycles orientés sont exclus de ce premier modèle).
+    ins={n:0 for n in nodes}; outgoing={n:[] for n in nodes}
+    for e in edges.values():ins[e['v']]+=1;outgoing[e['u']].append(e['v'])
+    queue=[n for n in nodes if ins[n]==0]; visited=[]
+    while queue:
+        n=queue.pop(0);visited.append(n)
+        for v in outgoing[n]:
+            ins[v]-=1
+            if ins[v]==0:queue.append(v)
+    if len(visited)!=len(nodes):raise ValueError('Cycle orienté détecté : vérifier les sens amont → aval.')
+    return {'nodes':nodes,'edges':edges,'fictif':net.get('fictif') is True,'source':str(net.get('source',''))[:200]}
+
+
+def _next29(keys,prefix):
+    i=1
+    while f'{prefix}{i:02d}' in keys:i+=1
+    return f'{prefix}{i:02d}'
+
+
+def add29(net,axis,name=None,tolerance=5.,source='Dessin manuel'):
+    import copy
+    net=copy.deepcopy(validate29(net));a=axis23_checked(axis); tol=float(tolerance)
+    if not np.isfinite(tol) or not 0<=tol<=100:raise ValueError('Tolérance de raccordement entre 0 et 100 m.')
+    k=_id29(name or _next29(net['edges'],'C'))
+    if k in net['edges']:raise ValueError('Identifiant de chenal déjà utilisé.')
+    endpoints=[]
+    for pos in (0,-1):
+        distances=sorted((_distance29(a[pos],p),n) for n,p in net['nodes'].items())
+        near=[(d,n) for d,n in distances if d<=tol+1e-7]
+        if len(near)>1:raise ValueError('Plusieurs nœuds dans la tolérance : réduire la tolérance ou préciser le dessin.')
+        if near:n=near[0][1];a[pos]=net['nodes'][n]
+        else:n=_next29(net['nodes'],'N');net['nodes'][n]=a[pos]
+        endpoints.append(n)
+    net['edges'][k]={'u':endpoints[0],'v':endpoints[1],'axis':a,'profiles':None,'source':source}
+    return validate29(net)
+
+
+def delete29(net,name):
+    net=validate29(net)
+    if name not in net['edges']:raise ValueError('Chenal introuvable.')
+    del net['edges'][name];used={e[q] for e in net['edges'].values() for q in ('u','v')};net['nodes']={n:p for n,p in net['nodes'].items() if n in used}
+    return validate29(net)
+
+
+def split29(net,name,pk):
+    from shapely.geometry import LineString
+    net=validate29(net);e=net['edges'][name]
+    if e['profiles']:raise ValueError('Retirer les profils avant de scinder ce chenal ; leurs PK changeraient.')
+    xy,d,fwd,back=gis_projection(e['axis']); c=np.r_[0,np.cumsum(d)];pk=float(pk)
+    if not np.isfinite(pk) or not 1<=pk<=c[-1]-1:raise ValueError('Le nœud doit être à au moins 1 m des extrémités.')
+    i=int(np.searchsorted(c,pk,side='right')-1);q=xy[i]+(xy[i+1]-xy[i])*(pk-c[i])/d[i];pt=list(map(float,back.transform(*q)))
+    first=[p for p,t in zip(e['axis'],c) if t<pk-.01]+[pt];second=[pt]+[p for p,t in zip(e['axis'],c) if t>pk+.01]
+    # Raccordement exactement sur le nouveau nœud, sans supprimer les nœuds existants.
+    n=_next29(net['nodes'],'N');net['nodes'][n]=pt;new=_next29(net['edges'],'C')
+    net['edges'][name]=dict(e,v=n,axis=first);net['edges'][new]=dict(e,u=n,axis=second)
+    return validate29(net)
+
+
+def attach29(net,name,sections,reference,source,aligned=False):
+    net=validate29(net);e=net['edges'][name]
+    if not str(reference).strip():raise ValueError('Renseigner le référentiel vertical, y compris pour un exemple fictif.')
+    e['profiles']=_profile29(troncon_pack(dict(sections=sections,reference=reference,source=source,aligned=aligned)),_length29(e['axis']))
+    return validate29(net)
+
+
+def network29_tables(net):
+    net=validate29(net);edges=net['edges'];nodes=net['nodes'];inc={n:[] for n in nodes};out={n:[] for n in nodes}
+    for k,e in edges.items():out[e['u']].append(k);inc[e['v']].append(k)
+    seen=set();components=0
+    for n in nodes:
+        if n in seen:continue
+        components+=1;todo=[n];seen.add(n)
+        while todo:
+            cur=todo.pop()
+            for k in inc[cur]+out[cur]:
+                for v in (edges[k]['u'],edges[k]['v']):
+                    if v not in seen:seen.add(v);todo.append(v)
+    nr=[];er=[]
+    for n,p in nodes.items():
+        i,o=len(inc[n]),len(out[n]);kind='Bifurcation / confluence' if i>1 and o>1 else 'Bifurcation' if o>1 and i else 'Confluence' if i>1 and o else 'Entrée' if not i else 'Sortie' if not o else 'Jonction'
+        nr.append([n,kind,i,o,', '.join(inc[n]),', '.join(out[n]),*p])
+    for k,e in edges.items():
+        length,_,sinu=gis_metrics(e['axis']);p=e['profiles'];er.append([k,e['u'],e['v'],length,sinu,len(p['sections']) if p else 0,p['reference'] if p else '',p['source'] if p else '',e['source']])
+    return pd.DataFrame(nr,columns=['Nœud','Type','Entrants','Sortants','Chenaux entrants','Chenaux sortants','lon','lat']),pd.DataFrame(er,columns=['Chenal','Amont','Aval','Longueur (m)','Sinuosité','Sections','Référentiel','Source profils','Source axe']),components
+
+
+def geojson29(net):
+    net=validate29(net); features=[]
+    for n,p in net['nodes'].items():features.append({'type':'Feature','geometry':{'type':'Point','coordinates':p},'properties':{'id':n,'type':'noeud','fictif':net['fictif']}})
+    for k,e in net['edges'].items():features.append({'type':'Feature','geometry':{'type':'LineString','coordinates':e['axis']},'properties':{'id':k,'type':'chenal','amont':e['u'],'aval':e['v'],'longueur_m':_length29(e['axis']),'fictif':net['fictif']}})
+    return json.dumps({'type':'FeatureCollection','features':features},ensure_ascii=False,allow_nan=False).encode()
+
+
+def import29(raw,tolerance=5.):
+    if len(raw)>2_000_000:raise ValueError('GeoJSON limité à 2 Mo.')
+    d=json.loads(raw)
+    if 'crs' in d:raise ValueError('GeoJSON WGS84 uniquement, sans CRS personnalisé.')
+    fs=d['features'] if d.get('type')=='FeatureCollection' else [d]
+    net=empty29(); net['source']='Import GeoJSON : provenance à documenter'
+    for f in fs:
+        g=f.get('geometry',f);t=g.get('type');props=f.get('properties') or {}
+        if t=='Point':continue
+        if t!='LineString':raise ValueError('Import : LineString uniquement (les points sont ignorés). Scinder préalablement aux jonctions.')
+        name=props.get('id');net=add29(net,[p[:2] for p in g['coordinates']],name,tolerance,'GeoJSON')
+        if props.get('fictif') is True:net['fictif']=True
+    if not net['edges']:raise ValueError('Aucun chenal importé.')
+    return validate29(net)
+
+
+def example29():
+    from pyproj import CRS, Transformer
+    inv=Transformer.from_crs(CRS.from_proj4('+proj=aeqd +lat_0=43.36 +lon_0=-1.4 +datum=WGS84 +units=m'), 'EPSG:4326', always_xy=True)
+    def axis(p):return [list(map(float,inv.transform(*q))) for q in p]
+    net=empty29();net['fictif']=True;net['source']='Réseau fictif : aucune rivière réelle représentée.'
+    for name,p in [('Amont',[(0,0),(0,100)]),('Bras_G',[(0,100),(-35,180),(0,260)]),('Bras_D',[(0,100),(40,180),(0,260)]),('Aval',[(0,260),(0,380)])]:net=add29(net,axis(p),name,.05,'Démonstration fictive')
+    return net
+
+
+def map29(net,style='OpenStreetMap',draw=True,selected=None):
+    import folium,html
+    net=validate29(net);pts=list(net['nodes'].values());base=next(iter(net['edges'].values()))['axis'] if pts else None
+    m=map23_leaflet(None,None,style,draw=draw)
+    for k,e in net['edges'].items():
+        folium.PolyLine([p[::-1] for p in e['axis']],color='#648D3D' if k==selected else '#087BA5',weight=6 if k==selected else 4,tooltip=html.escape(f'{k} : {e["u"]} → {e["v"]}')).add_to(m)
+        # Flèche au milieu du dernier segment : marqueur de sens par texte, sans extension JS additionnelle.
+        folium.PolyLine([p[::-1] for p in e['axis']],color='#ffffff',weight=1,dash_array='4 8',interactive=False).add_to(m)
+    for n,p in net['nodes'].items():folium.CircleMarker(p[::-1],radius=6,color='#06464B',fill=True,fill_opacity=1,tooltip=n).add_to(m)
+    if pts:m.fit_bounds([p[::-1] for e in net['edges'].values() for p in e['axis']],padding=(35,35))
+    return m
+
+
+def export29(net):
+    net=validate29(net);n,e,c=network29_tables(net);buf=io.BytesIO()
+    import zipfile
+    with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('reseau.geojson',geojson29(net));z.writestr('reseau.json',json.dumps(net,ensure_ascii=False,allow_nan=False));z.writestr('noeuds.csv',n.to_csv(index=False));z.writestr('chenaux.csv',e.to_csv(index=False));z.writestr('LIRE.txt',LIMITS29+'\nSource : '+net['source'])
+        for k,r in net['edges'].items():
+            if r['profiles']:z.writestr('profils/'+k+'.csv',troncon_frame(troncon_unpack(r['profiles'])['sections']).to_csv(index=False))
+    return buf.getvalue()
+
+
+def report29(pdf,state):
+    if not state.get('network29',{}).get('edges'):return
+    from matplotlib.figure import Figure
+    import textwrap
+    net=validate29(state['network29']);n,e,c=network29_tables(net);f=Figure(figsize=(8.27,11.69));f.text(.09,.94,'Réseau fluvial | V29',fontsize=20,weight='bold',color='#06464B');f.text(.09,.89,f'{len(n)} nœuds · {len(e)} chenaux · {c} composante(s) · {e["Longueur (m)"].sum():.1f} m cumulés',fontsize=11)
+    ax=f.add_axes([.12,.33,.76,.49]);fwd,_=_projection29(net['nodes'])
+    for k,r in net['edges'].items():
+        x,y=fwd.transform(*np.asarray(r['axis']).T);ax.plot(x,y,color='#087BA5',lw=2);ax.text(x[len(x)//2],y[len(y)//2],k,fontsize=7)
+    for k,p in net['nodes'].items():
+        x,y=fwd.transform(*p);ax.scatter(x,y,color='#06464B',s=14);ax.annotate(k,(x,y),xytext=(4,4),textcoords='offset points',fontsize=7)
+    ax.set_aspect('equal');ax.set(xlabel='Est local (m)',ylabel='Nord local (m)');ax.grid(alpha=.2)
+    f.text(.09,.26,'Source : '+net['source'][:140],fontsize=9);f.text(.09,.22,'\n'.join(textwrap.wrap(LIMITS29,96)),fontsize=9,va='top');pdf.savefig(f)
+
+
+def v29_tests():
+    out=[]
+    def ck(name,v):out.append({'Test':'V29 : '+name,'Réussi':bool(v)})
+    def refuses(fn):
+        try:fn();return False
+        except (ValueError,TypeError,KeyError):return True
+    net=example29();n,e,c=network29_tables(net)
+    ck('4 chenaux, 4 nœuds',len(e)==len(n)==4);ck('bifurcation identifiée',sum(n.Type=='Bifurcation')==1);ck('confluence identifiée',sum(n.Type=='Confluence')==1);ck('réseau connexe',c==1)
+    ck('aucune donnée de débit fabriquée',not any('Débit' in col for col in e.columns));ck('longueurs positives',e['Longueur (m)'].gt(0).all());ck('sinuosités >= 1',e.Sinuosité.ge(1-1e-10).all());ck('exemple fictif identifié',net['fictif'])
+    a=net['edges']['Amont']['axis'];L=_length29(a);single=add29(empty29(),a,'A',0.);split=split29(single,'A',L/2);ns,es,cs=network29_tables(split)
+    ck('scission crée une jonction',len(ns)==3 and len(es)==2 and sum(ns.Type=='Jonction')==1);ck('longueur conservée lors de la scission',abs(es['Longueur (m)'].sum()-L)<.001);ck('mutation absente',len(single['edges'])==1)
+    ck('recouvrement refusé',refuses(lambda:add29(single,a,'B',0.)))
+    ck('cycle orienté refusé',refuses(lambda:add29(net,[net['nodes']['N04'],[-1.402,43.362],net['nodes']['N01']],'Retour',.01)))
+    ck('scission près de l’extrémité refusée',refuses(lambda:split29(single,'A',.1)))
+    g=generate_troncon(default_profile(),default_profile(True),3,0.,L,100.,100.,.001,.001);withp=attach29(single,'A',g,'Fictif','Fictif',True)
+    ck('profils appariés par chenal',len(withp['edges']['A']['profiles']['sections'])==3);ck('scission avec profils refusée',refuses(lambda:split29(withp,'A',L/2)))
+    ck('référentiel vide refusé',refuses(lambda:attach29(single,'A',g,'','test')));ck('longueur de profils incohérente refusée',refuses(lambda:attach29(single,'A',generate_troncon(default_profile(),default_profile(True),3,0.,L*2,100.,100.,.001,.001),'Fictif','test')))
+    ck('suppression nettoie nœuds orphelins',delete29(single,'A')==empty29());ck('import GeoJSON conserve 4 axes',len(import29(geojson29(net),.01)['edges'])==4)
+    p,s=territory22_example();s['network29']=withp;raw=workspace_bytes(p,s);pp,ss=read_workspace(raw)
+    ck('JSON conserve le réseau et profils',ss['network29']==withp and pp==p);ck('ancien JSON sans réseau compatible','network29' not in read_workspace(workspace_bytes(p,{}))[1]);ck('clé export dépend du réseau',export_key20(p,s)!=export_key20(p,{}))
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(export29(withp))) as z:ck('ZIP réseau et profils',set(['reseau.geojson','reseau.json','noeuds.csv','chenaux.csv','profils/A.csv']).issubset(z.namelist()))
+    from pyproj import CRS,Transformer
+    back=Transformer.from_crs(CRS.from_proj4('+proj=aeqd +lat_0=43.36 +lon_0=-1.4 +datum=WGS84 +units=m'),'EPSG:4326',always_xy=True)
+    def coords(ls):return [list(back.transform(*pt)) for pt in ls]
+    plain=add29(empty29(),coords([(0,0),(0,100)]),'A',0.)
+    ck('croisement intérieur non raccordé refusé',refuses(lambda:add29(plain,coords([(-50,50),(50,50)]),'B',.01)))
+    fork=split29(plain,'A',50.);fork=add29(fork,coords([(0,50),(50,75)]),'B',.1);ck('raccordement sur nœud créé',len(fork['nodes'])==4 and network29_tables(fork)[0].Sortants.max()==2)
+    ck('carte Folium générable','Amont' in map29(net,'Sans fond').get_root().render())
+    return pd.DataFrame(out)
+
+
+def all_tests29():return pd.concat([all_tests28(),v29_tests()],ignore_index=True)

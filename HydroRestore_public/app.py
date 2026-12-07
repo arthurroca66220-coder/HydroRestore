@@ -1,14 +1,14 @@
 from hydrorestore_core import *
 
 NAV16=[
- ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Territoire V22','Carte du projet','map',True),('Cartographie V15','Réglages SIG avancés','map',False)]),
+ ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Territoire V22','Carte du projet','map',True),('Réseau V29','Réseau multichenal','route',True),('Cartographie V15','Réglages SIG avancés','map',False)]),
  ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Morphologie V25','Mouilles, radiers et bancs','landscape',True),('Annexes V26','Reconnexion des annexes','water',True),('Bilan sédimentaire V27','Évolution du lit','layers',True),('Vue 3D V24','Vue 3D avant / après','view_in_ar',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Évaluation V28','Évaluation multicritère','assessment',True),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
 
 
-EN20={'Projet':'Project','Restauration':'Restoration','Modélisation':'Modelling','Validation':'Validation','Restitution':'Reports & help','Tableau de bord':'Dashboard','Guide de démarrage':'Getting started','Nouveau projet':'New project','Données & topographie':'Data & topography','Cartographie SIG':'GIS mapping','Atelier de restauration':'Restoration editor','Hydraulique locale':'Local hydraulics','Tronçon fluvial':'River reach','Lignes d’eau':'Water surface profiles','Hydraulique avancée':'Advanced hydraulics','Hydrologie':'Hydrology','Hydromorphologie':'Hydromorphology','Transport sédimentaire':'Sediment transport','Sédiments & sensibilité':'Sediment & sensitivity','Mesures de terrain':'Field observations','Analyse scientifique':'Scientific analysis','Validation scientifique':'Scientific validation','Contrôle qualité':'Quality checks','Rapports & sauvegarde':'Reports & save','Documentation':'Documentation','Mode historique':'Legacy mode'}
+EN20={'Réseau multichenal':'Multi-channel network','Projet':'Project','Restauration':'Restoration','Modélisation':'Modelling','Validation':'Validation','Restitution':'Reports & help','Tableau de bord':'Dashboard','Guide de démarrage':'Getting started','Nouveau projet':'New project','Données & topographie':'Data & topography','Cartographie SIG':'GIS mapping','Atelier de restauration':'Restoration editor','Hydraulique locale':'Local hydraulics','Tronçon fluvial':'River reach','Lignes d’eau':'Water surface profiles','Hydraulique avancée':'Advanced hydraulics','Hydrologie':'Hydrology','Hydromorphologie':'Hydromorphology','Transport sédimentaire':'Sediment transport','Sédiments & sensibilité':'Sediment & sensitivity','Mesures de terrain':'Field observations','Analyse scientifique':'Scientific analysis','Validation scientifique':'Scientific validation','Contrôle qualité':'Quality checks','Rapports & sauvegarde':'Reports & save','Documentation':'Documentation','Mode historique':'Legacy mode'}
 
 
 def navigation16(st,page,go_to):
@@ -71,7 +71,7 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V28 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V29 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
     st.markdown(CSS21+CSS22+CSS23,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
@@ -117,6 +117,8 @@ def workspace():
         return
     if page=='Territoire V22':
         territory_page22(st,p,rev,go_to)
+    elif page=='Réseau V29':
+        network29_page(st,p,rev,go_to)
     elif page=='Reméandrage V23':
         remap_page23(st,p,rev,go_to)
     elif page=='Morphologie V25':
@@ -328,7 +330,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','morph25journal','morph25undo','morph25preview','annex26saved','annex26result','config27saved','result27','config28saved','result28','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','morph25journal','morph25undo','morph25preview','annex26saved','annex26result','config27saved','result27','config28saved','result28','network29','network29epoch','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -378,6 +380,7 @@ def workspace():
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
         st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
         st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
+        st.markdown('**V29 :** '+LIMITS29)
         st.markdown('**V28 :** évaluation multicritère à objectifs explicites, sans note écologique. '+LIMITS28)
         st.markdown('**V27 :** bilan sédimentaire conservatif par bief, hydraulique figée. '+LIMITS27)
         st.markdown('**V26 :** diagnostic des seuils de connexion latérale, surverse libre potentielle et fréquence sur chronique, sans réseau hydraulique couplé.')
@@ -404,7 +407,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests28();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests29();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -747,7 +750,7 @@ def project_dashboard21(st,p,go_to):
 def guide20(st,go_to):
     en=st.session_state.get('fr20_language')=='English'
     st.header('Getting started' if en else 'Guide de démarrage')
-    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V28 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V29 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
     if en:
         st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
 
@@ -854,6 +857,7 @@ def restore_page22(st,p,rev,go_to):
 def territory_page22(st,p,rev,go_to):
     state=st.session_state; tr=state.get('troncon11'); sections=validate_troncon(tr['sections']) if tr else None; rawgeo=state.get('gis15');geo=None
     st.header('01 · Territoire — carte du projet')
+    st.button('Ouvrir l’atelier réseau multichenal',key='territory29',type='primary',on_click=go_to,args=('Réseau V29',))
     st.caption('Un axe amont → aval, des profils en travers et un chaînage commun. La carte et le modèle restent liés par les identifiants de section.')
     if rawgeo and sections:
         try:geo=gis_validate(rawgeo,sections)
@@ -1349,6 +1353,116 @@ def assessment28_page(st,p,rev,go_to):
     st.subheader('Compléter les données et les calculs')
     c=st.columns(3);c[0].button('Annexes V26',key='a28ann',on_click=go_to,args=('Annexes V26',));c[1].button('Bilan sédimentaire V27',key='a28sed',on_click=go_to,args=('Bilan sédimentaire V27',));c[2].button('Contrôle qualité',key='a28qc',on_click=go_to,args=('Contrôle qualité V14',))
     st.button('Rapport et sauvegarde',key='a28report',on_click=go_to,args=('Exports et sauvegarde',),type='primary')
+
+
+def network29_page(st,p,rev,go_to):
+    state=st.session_state
+    st.header('Réseau fluvial · chenaux et jonctions')
+    st.caption('V29 — créer un réseau orienté, de l’amont vers l’aval. Chaque chenal possède ses propres profils avant/après.')
+    st.warning('Le réseau V29 est indépendant des anciens calculs sur axe unique. Aucun partage hydraulique de débit n’est simulé ici.')
+    try:net=validate29(state.get('network29',empty29()))
+    except (ValueError,TypeError,KeyError) as e:st.error(str(e));return
+    epoch=int(state.get('network29epoch',0));key=f'n29_{rev}_{epoch}'
+    def commit(n):
+        state['network29']=validate29(n);state['network29epoch']=epoch+1
+        state.pop('report20',None);state.pop('zip20',None);st.rerun()
+    nodes,edges,components=network29_tables(net)
+    cols=st.columns(4);cols[0].metric('Chenaux',len(edges));cols[1].metric('Nœuds',len(nodes));cols[2].metric('Bifurcations',int((nodes.Sortants>1).sum()));cols[3].metric('Longueur cumulée',f"{edges['Longueur (m)'].sum():.1f} m")
+    if net['fictif']:st.warning('Réseau de démonstration fictif. Ne représente pas un levé réel.')
+    if components>1:st.warning(f'{components} composantes non raccordées : réseau en cours de construction.')
+    with st.expander('Initialiser / importer un réseau',expanded=not bool(net['edges'])):
+        st.caption('Les opérations ci-dessous remplacent uniquement le réseau V29, pas le tronçon historique.')
+        confirm=st.checkbox('Confirmer le remplacement du réseau V29 actuel',key='n29replace'+key) if net['edges'] else True
+        c=st.columns(3)
+        if c[0].button('Charger la démonstration',key='n29demo'+key,disabled=not confirm):commit(example29())
+        if c[1].button('Partir de l’axe SIG actuel',key='n29fromgis'+key,disabled=not confirm or not state.get('gis15')):
+            try:
+                geo=state['gis15'];n=empty29();n['source']=str(geo.get('source','Axe SIG actuel'));n['fictif']=bool(geo.get('fictif'));commit(add29(n,geo['axis'],'Principal',0.,n['source']))
+            except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+        if c[2].button('Vider le réseau',key='n29clear'+key,disabled=not confirm or not net['edges']):commit(empty29())
+        upload=st.file_uploader('Réseau GeoJSON WGS84 (LineString) ou sauvegarde réseau JSON',type=['geojson','json'],key='n29import'+key)
+        tol_import=st.number_input('Tolérance de raccordement à l’import (m)',0.,100.,1.,key='n29tolimp'+key)
+        if st.button('Importer le réseau',key='n29impbtn'+key,disabled=not confirm or upload is None):
+            try:
+                raw=upload.getvalue()
+                if len(raw)>12_000_000:raise ValueError('Fichier trop volumineux.')
+                d=json.loads(raw);commit(validate29(d) if 'nodes' in d else import29(raw,tol_import))
+            except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    c=st.columns([2,1]);mode=c[0].radio('Ajouter un chenal',['Dessin sur la carte','Coordonnées'],horizontal=True,key='n29mode'+key);style=c[1].selectbox('Fond de carte',['OpenStreetMap','Orthophotos IGN','Sans fond'],index=2 if net['fictif'] else 0,key='n29style'+key)
+    st.caption('Tracer une seule polyligne, amont → aval. Les extrémités proches des nœuds sont raccordées automatiquement. Pour une jonction au milieu d’un chenal, scinder d’abord ce dernier ci-dessous.')
+    candidate=None
+    try:
+        m=map29(net,style,draw=mode=='Dessin sur la carte')
+        from streamlit_folium import st_folium
+        r=st_folium(m,height=580,use_container_width=True,returned_objects=['all_drawings'] if mode=='Dessin sur la carte' else [],key='n29map'+key+style+mode)
+        if mode=='Dessin sur la carte' and (r or {}).get('all_drawings'):candidate=drawing23_axis(r['all_drawings'])
+    except ImportError:st.warning('Carte interactive indisponible : utiliser les coordonnées ou installer les dépendances V23.')
+    except (ValueError,TypeError,KeyError) as e:st.warning(str(e))
+    if mode=='Coordonnées':
+        text=st.text_area('Sommets : longitude, latitude (un point par ligne)',placeholder='-1.40000,43.36000\n-1.40000,43.36100',key='n29coords'+key)
+        if text.strip():
+            try:candidate=axis23_checked([[float(x.strip()) for x in line.split(',')] for line in text.splitlines() if line.strip()])
+            except (ValueError,TypeError) as e:st.error('Coordonnées invalides : '+str(e))
+    if candidate is not None:
+        c=st.columns(2);name=c[0].text_input('Identifiant du chenal (sans espace)',value='C'+str(len(net['edges'])+1).zfill(2),key='n29name'+key);tol=c[1].number_input('Tolérance de raccordement (m)',0.,100.,5.,key='n29tol'+key)
+        reverse=st.checkbox('Inverser le sens du nouveau tracé',key='n29reverse'+key);source=st.text_input('Origine du tracé',value='Dessin manuel / à vérifier',max_chars=200,key='n29source'+key)
+        try:
+            preview=add29(net,candidate[::-1] if reverse else candidate,name,tol,source);e=preview['edges'][name];st.info(f"Chenal {name} : {e['u']} → {e['v']} · { _network_length_ui29(e['axis']):.1f} m")
+            if st.button('Enregistrer ce chenal',key='n29add'+key,type='primary'):commit(preview)
+        except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    if not net['edges']:
+        st.info('Dessinez un premier chenal ou chargez la démonstration.');return
+    st.subheader('Structure du réseau')
+    a,b=st.tabs(['Chenaux','Nœuds et connexions']);a.dataframe(edges,hide_index=True,width='stretch');b.dataframe(nodes,hide_index=True,width='stretch')
+    if len(edges[edges.Sections==0]):st.info('Certains chenaux ne possèdent pas de profils. Ajouter les levés avant toute future modélisation hydraulique du réseau.')
+    references=set(edges.loc[edges.Sections>0,'Référentiel']);
+    if len(references)>1:st.warning('Référentiels verticaux différents : homogénéiser les levés avant un calcul hydraulique couplé.')
+    st.subheader('Configurer un chenal')
+    selected=st.selectbox('Chenal à configurer',list(net['edges']),key='n29sel'+key);e=net['edges'][selected];L=_network_length_ui29(e['axis']);subkey=key+selected
+    with st.expander('Créer une jonction sur ce chenal'):
+        st.caption('Scinder le tracé à un PK pour permettre un raccordement latéral. Les profils déjà associés doivent être retirés au préalable.')
+        if e['profiles']:st.warning('Retirer les profils avant la scission.')
+        elif L<=2:st.info('Chenal trop court pour créer une jonction.')
+        else:
+            pk=st.number_input('PK de la jonction (m)',min_value=1.,max_value=float(L-1),value=float(L/2),key='n29splitpk'+subkey)
+            if st.button('Scinder en deux chenaux',key='n29split'+subkey):
+                try:commit(split29(net,selected,pk))
+                except (ValueError,TypeError,KeyError) as exc:st.error(str(exc))
+    with st.expander('Profils en travers de ce chenal',expanded=True):
+        st.caption(f'PK 0 à {L:.3f} m. Deux géométries avant/après par section. Aucun changement automatique des chaînages importés.')
+        if e['profiles']:
+            tr=troncon_unpack(e['profiles']);sections=tr['sections'];st.caption(tr['source']+' · Référentiel : '+tr['reference']);item=st.selectbox('Section',[i['section'] for i in sections],key='n29prof'+subkey);s=next(i for i in sections if i['section']==item)
+            fig=go.Figure();fig.add_scatter(x=s['avant'].x,y=s['avant'].z,name='Avant',mode='lines',line=dict(color='#087BA5'));fig.add_scatter(x=s['apres'].x,y=s['apres'].z,name='Après',mode='lines',line=dict(color='#648D3D'));fig.update_layout(height=360,xaxis_title='x transversal (m)',yaxis_title='Cote (m)');chart21(st,fig,width='stretch',key='n29fig'+subkey)
+            st.download_button('Exporter les profils du chenal (CSV)',troncon_frame(sections).to_csv(index=False),selected+'_profils.csv','text/csv',key='n29pcsv'+subkey,on_click='ignore')
+            if st.button('Retirer les profils de ce chenal',key='n29rmprof'+subkey):
+                n=validate29(net);n['edges'][selected]['profiles']=None;commit(n)
+        src=st.radio('Source des profils',['Importer un CSV de profils appariés','Générer des profils fictifs'],key='n29profsource'+subkey)
+        ref=st.text_input('Référentiel vertical',value=e['profiles']['reference'] if e['profiles'] else '',key='n29ref'+subkey,max_chars=200)
+        source=st.text_input('Origine des profils',value='',key='n29psrc'+subkey,max_chars=200)
+        aligned=st.checkbox('Je confirme les repères x et z communs avant/après sur ce chenal',key='n29aligned'+subkey)
+        replacement=st.checkbox('Confirmer le remplacement des profils existants',key='n29profconfirm'+subkey) if e['profiles'] else True
+        if src.startswith('Importer'):
+            template=generate_troncon(default_profile(),default_profile(True),3,0.,L,100.,100.,.001,.001)
+            st.download_button('Modèle CSV fictif à remplacer par vos levés',troncon_frame(template).to_csv(index=False),'modele_profils_'+selected+'.csv','text/csv',key='n29model'+subkey,on_click='ignore')
+            f=st.file_uploader('CSV du chenal',type='csv',key='n29file'+subkey)
+            if st.button('Associer le CSV',key='n29assoc'+subkey,disabled=f is None or not replacement):
+                try:commit(attach29(net,selected,read_troncon_csv(f.getvalue()),ref,source or 'CSV importé (provenance non vérifiée)',aligned))
+                except (ValueError,TypeError,KeyError) as exc:st.error(str(exc))
+        else:
+            st.warning('Les profils générés sont fictifs, même sur un axe réel. Ils ne représentent pas la bathymétrie de terrain.')
+            c=st.columns(3);count=c[0].number_input('Nombre de sections',2,30,3,key='n29count'+subkey);z=c[1].number_input('Cote initiale du fond (m)',value=100.,key='n29z'+subkey);slope=c[2].number_input('Pente (m/m)',.00001,.2,.001,format='%.5f',key='n29slope'+subkey)
+            if st.button('Générer et associer',key='n29gen'+subkey,disabled=not replacement):
+                try:commit(attach29(net,selected,generate_troncon(default_profile(),default_profile(True),count,0.,L,z,z,slope,slope),ref or 'Repère fictif (m)','FICTIF — profils synthétiques',aligned))
+                except (ValueError,TypeError,KeyError) as exc:st.error(str(exc))
+    with st.expander('Supprimer un chenal'):
+        ok=st.checkbox('Confirmer la suppression du chenal et de ses profils associés',key='n29delconfirm'+subkey)
+        if st.button('Supprimer '+selected,key='n29delete'+subkey,disabled=not ok):commit(delete29(net,selected))
+    st.subheader('Sauvegarde et export')
+    c=st.columns(3);c[0].download_button('GeoJSON · QGIS',geojson29(net),'reseau_fluviorestore.geojson','application/geo+json',key='n29geo'+key,on_click='ignore');c[1].download_button('Réseau + profils (ZIP)',export29(net),'reseau_fluviorestore.zip','application/zip',key='n29zip'+key,on_click='ignore');c[2].download_button('Projet JSON complet',workspace_bytes(p,state),'fluviorestore_projet.json','application/json',key='n29save'+key,on_click='ignore')
+    st.caption(LIMITS29)
+
+
+def _network_length_ui29(axis):return float(gis_metrics(axis)[0])
 
 
 if __name__=='__main__':
