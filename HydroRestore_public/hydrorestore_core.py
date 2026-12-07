@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '29.0'
+VERSION = '30.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -4989,3 +4989,168 @@ def v29_tests():
 
 
 def all_tests29():return pd.concat([all_tests28(),v29_tests()],ignore_index=True)
+
+# --- V30: atelier simplifié. Un seul objet de projet, une seule simulation. ---
+LIMITS30 = ('Prédiagnostic 1D permanent en régime fluvial, sur un chenal unique. '
+            'Pas de répartition de débit entre bras, de crue transitoire, de carte d’inondation ou de diagnostic biologique. '
+            'Les volumes sont estimés par interpolation entre les sections. Les profils estimés ne sont pas des levés.')
+
+def check30(p):
+    if not isinstance(p,dict):raise ValueError('Projet invalide.')
+    name=str(p.get('name','')).strip(); source=str(p.get('source','')).strip(); ref=str(p.get('reference','')).strip()
+    if not name or len(name)>120 or not source or len(source)>200 or not ref or len(ref)>200:raise ValueError('Renseigner le nom, l’origine des profils et le référentiel commun.')
+    if p.get('quality') not in ('estimé','levé','importé'):raise ValueError('Origine de géométrie invalide.')
+    ss=validate_troncon(p['sections'])
+    cfg=p.get('hydraulic',{});Q=float(cfg.get('Q',20.));mode=cfg.get('mode','normal');stage=float(cfg.get('stage',0.));d50=float(cfg.get('d50',20.));tc=float(cfg.get('tc',.045))
+    if not np.isfinite([Q,stage,d50,tc]).all() or not .01<=Q<=10000 or mode not in ('normal','cote') or not .1<=d50<=500 or not .01<=tc<=.2:raise ValueError('Débit, condition aval ou granulométrie hors domaine.')
+    log=p.get('journal',[])
+    if not isinstance(log,list) or len(log)>100:raise ValueError('Journal invalide (100 interventions maximum).')
+    return dict(name=name,source=source,reference=ref,quality=p['quality'],sections=ss,hydraulic=dict(Q=Q,mode=mode,stage=stage,d50=d50,tc=tc),journal=[str(x)[:300] for x in log])
+
+def new30(name,length,count,width,depth,slope,n,z=100.,talus=1.5):
+    length,width,depth,slope,n,z,talus=map(float,(length,width,depth,slope,n,z,talus))
+    if not np.isfinite([length,width,depth,slope,n,z,talus]).all() or min(length,width,depth,talus)<=0:raise ValueError('Dimensions strictement positives.')
+    b=width/2; bank=b+talus*depth; margin=max(2.,width); outer=depth+max(1.,depth)
+    a=make_profile([-bank-margin,-bank,-b,b,bank,bank+margin],[outer,depth,0.,0.,depth,outer],-bank,bank,n,.06,.06,slope,'Géométrie estimée V30')
+    ss=generate_troncon(a,a,count,0.,length,z,z,slope,slope)
+    return check30(dict(name=name,source='Géométrie paramétrique estimée, non mesurée',reference='Repère local commun (m)',quality='estimé',sections=ss,hydraulic=dict(Q=5.,mode='normal',stage=0.,d50=20.,tc=.045),journal=[]))
+
+def example30():
+    p=new30('Exemple – restauration d’un tronçon',400,5,8,2,.001,.035)
+    return p
+
+def pack30(p):
+    p=check30(p);return dict(p,sections=troncon_pack(dict(sections=p['sections'],reference=p['reference'],source=p['source'],aligned=True))['sections'])
+
+def bytes30(p):
+    return json.dumps(dict(format='FluvioRestore-projet',schema=30,project=pack30(p)),ensure_ascii=False,allow_nan=False).encode('utf-8')
+
+def read30(raw):
+    if len(raw)>12_000_000:raise ValueError('Fichier trop volumineux (12 Mo maximum).')
+    d=json.loads(raw)
+    if not isinstance(d,dict):raise ValueError('Fichier projet invalide.')
+    if d.get('schema')!=30 or d.get('format')!='FluvioRestore-projet':raise ValueError('Ce fichier appartient à une ancienne version. Importez ses profils CSV dans un nouveau projet ; conservez le JSON original. Les réseaux multichenaux ne sont pas pris en charge dans cet atelier.')
+    p=d['project'];ss=troncon_unpack(dict(sections=p['sections'],reference=p['reference'],source=p['source'],aligned=True))['sections']
+    return check30(dict(p,sections=ss))
+
+def initial_csv30(p):
+    d=troncon_frame(check30(p)['sections']);return d[d.scenario=='avant'].drop(columns='scenario').to_csv(index=False).encode()
+
+def csv30(raw,name,source,reference):
+    if len(raw)>3_000_000:raise ValueError('CSV limité à 3 Mo.')
+    d=pd.read_csv(io.BytesIO(raw),sep=None,engine='python',encoding='utf-8-sig',dtype={'section':str})
+    required=set(TR_COLS)-{'scenario'}
+    if not required.issubset(d.columns):raise ValueError('Colonnes manquantes : '+', '.join(sorted(required-set(d.columns))))
+    if 'scenario' in d.columns:raise ValueError('Importer uniquement l’état initial (modèle CSV fourni, sans colonne scenario).')
+    if d.empty or len(d)>6000:raise ValueError('CSV vide ou plus de 6 000 points initiaux.')
+    paired=pd.concat([d.assign(scenario='avant'),d.assign(scenario='apres')],ignore_index=True)
+    ss=read_troncon_csv(paired[TR_COLS].to_csv(index=False).encode())
+    return check30(dict(name=name,source=source,reference=reference,quality='importé',sections=ss,hydraulic=dict(Q=5.,mode='normal'),journal=[]))
+
+def signature30(p):return hashlib.sha256(bytes30(p)).hexdigest()
+
+def edit30(p,name,which,pk,x,z,left,right,n,nf,nright,slope):
+    p=check30(p)
+    if which not in ('avant','apres'):raise ValueError('Scénario inconnu.')
+    if name not in [s['section'] for s in p['sections']]:raise ValueError('Section inconnue.')
+    out=[]
+    for i in p['sections']:
+        if i['section']!=name:out.append(i);continue
+        old=i[which];new=make_profile(x,z,left,right,n,nf,nright,slope,old.source,old.connected)
+        # La correction de l’état initial réinitialise explicitement le scénario de cette section.
+        out.append(dict(i,pk_m=float(pk),**({'avant':new,'apres':new} if which=='avant' else {'apres':new})))
+    return check30(dict(p,sections=out,journal=p['journal']+[f'{name} : édition {which}']))
+
+def intervention30(p,kind,amount,first,last):
+    p=check30(p);amount=float(amount);first,last=map(float,(first,last))
+    if not np.isfinite([amount,first,last]).all() or amount<=0 or first>last:raise ValueError('Montant positif et intervalle valide requis.')
+    out=[];affected=0
+    for i in p['sections']:
+        a=i['apres'];b=a
+        if first<=i['pk_m']<=last:
+            if kind=='Élargir le lit':b=modify_profile(a,'Élargir le lit (%)',amount)
+            elif kind=='Abaisser les berges':b=modify_profile(a,'Abaisser les banquettes (m)',amount)
+            elif kind=='Creuser le lit':b=morph25_profile(a,-amount,.5,.8)
+            elif kind=='Rehausser le fond':b=morph25_profile(a,amount,.5,.8)
+            elif kind=='Augmenter la rugosité':b=modify_profile(a,'Augmenter la rugosité mineure (%)',amount)
+            else:raise ValueError('Intervention inconnue.')
+            affected+=int(b!=a)
+        out.append(dict(i,apres=b))
+    if not affected:raise ValueError('Aucune section modifiée dans cet intervalle.')
+    return check30(dict(p,sections=out,journal=p['journal']+[f'{kind} : {amount:g}, PK {first:g}–{last:g} m']))
+
+def reset30(p):
+    p=check30(p);return check30(dict(p,sections=[dict(s,apres=s['avant']) for s in p['sections']],journal=[]))
+
+def hydraulic30(p,Q,mode,stage,d50,tc):return check30(dict(p,hydraulic=dict(Q=Q,mode=mode,stage=stage,d50=d50,tc=tc)))
+
+def calculate30(p):
+    p=check30(p);cfg=p['hydraulic'];ss=p['sections'];rows=compare17(dict(sections=ss,aligned=True,reference=p['reference']),cfg['Q'],dict(mode=cfg['mode'],stage=cfg['stage']))
+    rows['Contrainte mineure indicative (Pa)']=np.nan;rows['Shields / seuil']=np.nan;rows['Puissance spécifique (W/m²)']=np.nan
+    for idx,r in rows.iterrows():
+        if r['État']!='OK':continue
+        s=next(i['avant' if r['Scénario']=='Avant' else 'apres'] for i in ss if i['section']==r['Section'])
+        A,P,_,_=reach_parts(s,r['Cote eau (m)'])[1];sf=r['Pente de frottement (m/m)'];tau=RHO*G*sf*A/P if P>0 else np.nan
+        rows.loc[idx,['Contrainte mineure indicative (Pa)','Shields / seuil','Puissance spécifique (W/m²)']]=[tau,tau/(1650*G*cfg['d50']/1000*cfg['tc']),RHO*G*cfg['Q']*sf/r['Largeur active (m)']]
+    areas=[];volumes=[]
+    for i in ss:
+        e=earthwork(i['avant'],i['apres']);areas.append(dict(Section=i['section'],PK=i['pk_m'],Déblai=e['cut'] if e['same_extent'] else np.nan,Remblai=e['fill'] if e['same_extent'] else np.nan))
+    for a,b in zip(areas,areas[1:]):
+        dx=b['PK']-a['PK'];volumes.append({'Intervalle':a['Section']+' – '+b['Section'],'Déblai (m³)':dx*(a['Déblai']+b['Déblai'])/2,'Remblai (m³)':dx*(a['Remblai']+b['Remblai'])/2})
+    return dict(signature=signature30(p),rows=rows,areas=pd.DataFrame(areas),volumes=pd.DataFrame(volumes),complete=bool(rows['État'].eq('OK').all()))
+
+def profile_fig30(item,rows=None):
+    fig=go.Figure()
+    for key,label,color in [('avant','Initial','#087BA5'),('apres','Restauré','#648D3D')]:
+        s=item[key];fig.add_trace(go.Scatter(x=s.x,y=s.z,mode='lines+markers',name=label,line=dict(color=color,width=3),marker=dict(size=4)))
+        if rows is not None:
+            r=rows[(rows.Section==item['section'])&(rows['Scénario']==('Avant' if key=='avant' else 'Après'))]
+            if len(r) and r.iloc[0]['État']=='OK':
+                h=float(r.iloc[0]['Cote eau (m)']);x=np.array(s.x);z=np.array(s.z);wx=[];wz=[]
+                for j,active in enumerate(active_segments(s,h)):
+                    if not active:continue
+                    l,r=float(x[j]),float(x[j+1]);a,b=z[j],z[j+1]
+                    if a>=h:l+=(r-l)*(a-h)/(a-b)
+                    if b>=h:r=x[j]+(x[j+1]-x[j])*(h-a)/(b-a)
+                    wx.extend([l,r,None]);wz.extend([h,h,None])
+                fig.add_trace(go.Scatter(x=wx,y=wz,mode='lines',name='Eau '+label.lower(),line=dict(color=color,dash='dash',width=2)))
+    fig.update_layout(height=365,margin=dict(l=20,r=15,t=15,b=20),xaxis_title='Distance transversale (m)',yaxis_title='Cote (m)',legend=dict(orientation='h'))
+    return chart_style21(fig)
+
+def long_fig30(rows,field='Cote eau (m)'):
+    fig=go.Figure()
+    for label,color in [('Avant','#087BA5'),('Après','#648D3D')]:
+        d=rows[rows['Scénario']==label];fig.add_trace(go.Scatter(x=d['PK (m)'],y=d[field],mode='lines+markers',name=label,line=dict(color=color,width=3),connectgaps=False))
+        if field=='Cote eau (m)':fig.add_trace(go.Scatter(x=d['PK (m)'],y=d['Fond min. (m)'],name='Fond '+label.lower(),mode='lines+markers',line=dict(color=color,dash='dot'),connectgaps=False))
+    fig.update_layout(height=380,margin=dict(l=20,r=15,t=15,b=20),xaxis_title='Distance amont → aval (m)',yaxis_title=field,legend=dict(orientation='h'))
+    return chart_style21(fig)
+
+def export30(p,result):
+    if result['signature']!=signature30(p):raise ValueError('Résultats périmés : recalculer.')
+    b=io.BytesIO()
+    with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('projet.json',bytes30(p));z.writestr('profils.csv',troncon_frame(p['sections']).to_csv(index=False));z.writestr('hydraulique.csv',result['rows'].to_csv(index=False));z.writestr('terrassements.csv',result['volumes'].to_csv(index=False));z.writestr('hypotheses.txt',LIMITS30+'\nSource : '+p['source']+'\nRéférentiel : '+p['reference']+'\n'+str(p['hydraulic']));z.writestr('ligne_eau.html',long_fig30(result['rows']).to_html(include_plotlyjs=True,full_html=True))
+    return b.getvalue()
+
+def v30_tests():
+    tests=[]
+    def ck(n,v):tests.append({'Test':'V30 : '+n,'Réussi':bool(v)})
+    p=example30();ck('aucune restauration imposée',all(i['avant']==i['apres'] for i in p['sections']));r=calculate30(p);ck('exemple hydraulique résolu',r['complete']);a,b=[r['rows'][r['rows']['Scénario']==k]['Cote eau (m)'].to_numpy() for k in ('Avant','Après')];ck('états égaux initialement',np.allclose(a,b));ck('volumes nuls initialement',np.allclose(r['volumes'].iloc[:,1:],0))
+    q=intervention30(p,'Élargir le lit',20,0,400);ck('état initial intact',all(i['avant']==j['avant'] for i,j in zip(p['sections'],q['sections'])));ck('restauration change la géométrie',q['sections'][0]['apres']!=p['sections'][0]['apres']);rq=calculate30(q);ck('restauration résolue',rq['complete']);ck('volume de déblai positif',rq['volumes']['Déblai (m³)'].sum()>0);ck('signature modifiée',signature30(q)!=signature30(p));ck('JSON aller retour',read30(bytes30(q))==q);ck('annulation restaure état initial',all(i['avant']==i['apres'] for i in reset30(q)['sections']));c=csv30(initial_csv30(p),'Import','Levés à vérifier','Repère commun');ck('CSV importe les points',all(i['avant'].x==j['avant'].x and np.allclose(i['avant'].z,j['avant'].z) for i,j in zip(p['sections'],c['sections'])));ck('CSV état restauré neutre',all(i['avant']==i['apres'] for i in c['sections']));s=p['sections'][0]['avant'];ed=edit30(q,'P01','avant',0,s.x,s.z,s.left,s.right,s.n,s.nf,s.nright,s.I);ck('correction état initial réinitialise sa section',ed['sections'][0]['avant']==ed['sections'][0]['apres']);ck('autres sections conservées',ed['sections'][1]==q['sections'][1]);ck('graphique profil avec eau',len(profile_fig30(q['sections'][0],rq['rows']).data)==4)
+    try:export30(q,r);ok=False
+    except ValueError:ok=True
+    ck('export périmé refusé',ok)
+    with zipfile.ZipFile(io.BytesIO(export30(q,rq))) as z:ck('ZIP cohérent',set(['projet.json','profils.csv','hydraulique.csv','terrassements.csv','hypotheses.txt','ligne_eau.html'])==set(z.namelist()))
+    return pd.DataFrame(tests)
+
+def migrate30(raw):
+    """Explicit limited import of an old, aligned single-axis reach. Original file untouched."""
+    if len(raw)>12_000_000:raise ValueError('Fichier trop volumineux (12 Mo maximum).')
+    d=json.loads(raw)
+    if not isinstance(d,dict) or d.get('schema')!=2:raise ValueError('Importer un ancien projet de tronçon (JSON schéma 2).')
+    if d.get('network29',{}).get('edges'):raise ValueError('Projet multichenal : conserver le fichier et utiliser la V29. Aucune conversion automatique vers un chenal unique.')
+    if d.get('trace23'):raise ValueError('Le projet contient un reméandrage SIG : réexporter les profils et chaînages du scénario souhaité avant import, pour éviter de perdre la géométrie projetée.')
+    if not d.get('troncon11'):raise ValueError('Aucun tronçon apparié trouvé. Créer un nouveau projet ou importer un CSV initial.')
+    tr=troncon_unpack(d['troncon11']);p=d['project']
+    if not tr['aligned']:raise ValueError('Confirmer le référentiel commun dans la version précédente avant la conversion.')
+    return check30(dict(name=p['nom'],source=(tr['source'] or 'Import ancien tronçon')[:200],reference=tr['reference'],quality='importé',sections=tr['sections'],hydraulic=dict(Q=p['Q'],mode='normal',d50=p['d50'],tc=p['tc']),journal=['Import explicite des profils avant/après d’un ancien projet.']))
