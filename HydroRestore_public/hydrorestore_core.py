@@ -1,4 +1,4 @@
-"""FluvioRestore V27 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V28 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '27.0'
+VERSION = '28.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -909,6 +909,8 @@ def workspace_bytes(p,state):
     if tr and annex and annex[0]==reach_geometry_id(tr):archive['annexe26']=annex26_config(tr,annex[1])
     sed27=state.get('config27saved')
     if tr and sed27 and sed27[0]==reach_geometry_id(tr):archive['sediment27']=config27(tr,sed27[1])
+    assessment=state.get('config28saved')
+    if tr and assessment and assessment[0]==reach_geometry_id(tr):archive['evaluation28']=config28(assessment[1])
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -964,6 +966,9 @@ def read_workspace(raw):
     if 'sediment27' in data:
         if 'troncon11' not in state:raise ValueError('Bilan V27 sans tronçon.')
         tr=state['troncon11'];state['config27saved']=(reach_geometry_id(tr),config27(tr,data['sediment27']))
+    if 'evaluation28' in data:
+        if 'troncon11' not in state:raise ValueError('Évaluation V28 sans tronçon.')
+        state['config28saved']=(reach_geometry_id(state['troncon11']),config28(data['evaluation28']))
     return p,state
 
 
@@ -1058,6 +1063,7 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
             report_long14(pdf,p,state)
             report_validation19(pdf,p,state)
             report_sediment27(pdf,state)
+            report28(pdf,state)
     return buf.getvalue()
 
 
@@ -1719,7 +1725,10 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         if sediment:
             _,record,rows,summary,hyd27,cfg=sediment
             z.writestr('sediments_v27/bilan.xlsx',export27(record,rows,summary,hyd27,cfg));z.writestr('sediments_v27/biefs.csv',rows.to_csv(index=False));z.writestr('sediments_v27/bilan_global.csv',summary.to_csv(index=False));z.writestr('sediments_v27/LIRE.txt',LIMITS27)
-        z.writestr('LIRE.txt','FluvioRestore V27 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        assessment=current28(state)
+        if assessment:
+            _,record,result=assessment;z.writestr('evaluation_v28/diagnostic.xlsx',export28(record,result));z.writestr('evaluation_v28/indicateurs.csv',result[0].to_csv(index=False));z.writestr('evaluation_v28/LIRE.txt',LIMITS28)
+        z.writestr('LIRE.txt','FluvioRestore V28 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -2721,6 +2730,9 @@ def quality14(p,state):
     if raw is not None:
         d,source,start,end=raw;expected=(pd.Timestamp(end)-pd.Timestamp(start)).days+1;observed=int(d.date.nunique());add('Chronique hydrologique','OK' if observed==expected else 'À vérifier',f'{observed}/{expected} jours observés ; {source}.')
     else:add('Chronique hydrologique','Non renseigné','Aucune chronique chargée.')
+    if tr:
+        for key,fn,label in [('annex26result',annex26_current,'Reconnexion V26'),('result27',current27,'Bilan sédimentaire V27'),('result28',current28,'Évaluation V28')]:
+            valid=fn(state);add(label,'OK' if valid else ('À recalculer' if state.get(key) else 'À calculer'),'Résultat compatible ; interprétation exploratoire.' if valid else 'Aucun résultat actuel compatible.')
     add('Validation indépendante','À documenter','Les tests numériques et les mesures de démonstration ne constituent pas une validation terrain.')
     return pd.DataFrame(rows)
 
@@ -3636,7 +3648,7 @@ def export_key20(p,state,hyd=None,source='',aligned=False):
     import pickle
     # Hash only project and results affecting the export, not unrelated widgets.
     # No pickle is read from users or external sources.
-    relevant=('calreport10','mcreport10','tr11result','gvf12result','hm13result','result17','result18','result19','benchmark19','gis15stations','annex26result','result27')
+    relevant=('calreport10','mcreport10','tr11result','gvf12result','hm13result','result17','result18','result19','benchmark19','gis15stations','annex26result','result27','result28')
     h=hashlib.sha256(workspace_bytes(p,state))
     h.update(pickle.dumps((source,bool(aligned),hyd,tuple(state.get(k) for k in relevant)),protocol=4))
     return h.hexdigest()
@@ -4175,7 +4187,7 @@ def morph25_commit(state,result):
 
 
 def morph25_invalidate(state):
-    for k in ('tr11result','gvf12result','hm13result','result17','result18','result19','hyd23result','mesh24result','mesh24download','report20','zip20','morph25preview','annex26result','result27'):state.pop(k,None)
+    for k in ('tr11result','gvf12result','hm13result','result17','result18','result19','hyd23result','mesh24result','mesh24download','report20','zip20','morph25preview','annex26result','result27','result28'):state.pop(k,None)
 
 
 def morph25_undo(state):
@@ -4513,3 +4525,181 @@ def report_sediment27(pdf,state):
     ax.axhline(0,color='#879397',lw=1);ax.set(xlabel='Chaînage du scénario (m)',ylabel='Épaisseur équivalente (m)');ax.legend(fontsize=8);ax.grid(alpha=.2)
     f.text(.09,.34,'Hypothèses et limites',fontsize=11,weight='bold');f.text(.09,.31,'\n'.join(textwrap.wrap(LIMITS27,100)),fontsize=9,va='top',linespacing=1.5)
     f.text(.09,.12,'Alerte : '+str(int(summary['Biefs en alerte'].sum()))+' bief(s)-scénario(s) avec variation > 20 % de la profondeur locale.',fontsize=9);pdf.savefig(f)
+
+# V28 — tableau de bord multicritère : objectifs explicites, pas de note écologique.
+LIMITS28 = ('Prédiagnostic physique, non note de qualité écologique. Les moyennes longitudinales sont pondérées par les longueurs de biefs de chaque scénario. '
+            'La proportion de section mouillée dans les plages profondeur-vitesse est pondérée par le volume actif interpolé ; ce n’est ni une surface d’habitat en plan ni une mesure biologique. '
+            'Les écarts de cotes sont appariés par identifiant de section ; avec reméandrage les positions peuvent différer. Aucun calcul de risque d’inondation des biens. '
+            'Les seuils d’objectifs sont choisis par l’utilisateur, sans valeur réglementaire ou écologique par défaut. Les données manquantes ne valent jamais zéro.')
+METRICS28 = [
+ ('length','Morphologie','Longueur de l’axe / chaînage','m'),('sinu','Morphologie','Sinuosité','—'),
+ ('depth','Hydraulique','Profondeur maximale moyenne','m'),('velocity','Hydraulique','Vitesse moyenne longitudinale','m/s'),
+ ('rise','Hydraulique','Hausse maximale de cote appariée','m'),('habitat','Diversité hydraulique','Volume actif dans les plages choisies','%'),
+ ('cv','Diversité hydraulique','CV des vitesses par panneau (moyenne)','—'),('major','Connectivité','Part moyenne du débit en lit majeur','%'),
+ ('entry','Connectivité','Charge au seuil d’entrée de l’annexe','m'),('connected','Connectivité','Seuil(s) franchi(s) sur jours communs','%'),
+ ('cut','Travaux','Déblai géométrique indicatif','m³'),('fill','Travaux','Remblai géométrique indicatif','m³'),
+ ('erosion','Sédiments','Volume potentiellement érodé','m³'),('deposit','Sédiments','Volume potentiellement déposé','m³'),('dz','Sédiments','Variation absolue maximale du fond','m')]
+MODES28=['Sans objectif','Minimum après','Maximum après','Variation minimale','Variation maximale']
+
+def config28(record):
+    q=float(record.get('q',20.));r=tuple(map(float,record.get('ranges',(.2,1.5,.2,1.))));cover=float(record.get('coverage',80.))
+    if len(r)!=4 or not np.isfinite([q,cover,*r]).all() or not .001<=q<=10000 or not 0<=cover<=100 or not 0<=r[0]<r[1]<=100 or not 0<=r[2]<r[3]<=100:raise ValueError('Débit, plages hydrauliques ou couverture invalides.')
+    targets=record.get('targets',{});out={}
+    if set(targets)-{x[0] for x in METRICS28}:raise ValueError('Indicateur inconnu.')
+    for key,v in targets.items():
+        mode=str(v['mode']);value=float(v['value'])
+        if mode not in MODES28 or not np.isfinite(value):raise ValueError('Objectif invalide.')
+        if mode!='Sans objectif':out[key]={'mode':mode,'value':value}
+    return dict(q=q,ranges=list(r),coverage=cover,targets=out)
+
+
+def inputs28(state):
+    tr=state.get('troncon11')
+    if not tr:raise ValueError('Définir un tronçon.')
+    geo=state.get('gis15');design=design23_current(state);gid=reach_geometry_id(tr);saved=state.get('config17saved')
+    if state.get('design23') and design is None:raise ValueError('Tracé restauré incompatible : vérifier le reméandrage.')
+    if saved and saved[0]!=gid:raise ValueError('Réglages V17 périmés : les actualiser avant l’évaluation.')
+    cfg=saved[1] if saved else {};before,after,cfg=annex26_settings(tr,geo,design,cfg)
+    return tr,geo,design,cfg,before,after
+
+
+def signature28(state,record):
+    tr,geo,design,cfg,*_=inputs28(state)
+    ann=annex26_current(state);sed=current27(state);a=state.get('annex26saved')
+    return hashlib.sha256(json.dumps([reach_geometry_id(tr),geo,design,cfg,config28(record),a[1] if a and a[0]==reach_geometry_id(tr) else None,ann[0] if ann else None,sed[0] if sed else None],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def _average28(pk,v):
+    pk=np.asarray(pk,float);v=np.asarray(v,float)
+    if len(pk)<2 or not np.isfinite(v).all() or not np.isfinite(pk).all() or (np.diff(pk)<=0).any():return np.nan
+    return float(np.sum(np.diff(pk)*(v[:-1]+v[1:])/2)/(pk[-1]-pk[0]))
+
+
+def _objective28(a,b,key,record,eligible=True):
+    target=record['targets'].get(key);delta=b-a if np.isfinite([a,b]).all() else np.nan
+    if not target:return 'Sans objectif',np.nan,'—'
+    mode=target['mode'];value=target['value'];measure=delta if mode.startswith('Variation') else b
+    if not eligible or not np.isfinite(measure):return 'Non évaluable',value,mode
+    return ('Atteint' if (measure>=value if mode in ('Minimum après','Variation minimale') else measure<=value) else 'Non atteint'),value,mode
+
+
+def run28(state,record):
+    r=config28(record);tr,geo,design,cfg,before,after=inputs28(state);q=r['q'];rows=[];details=[];notes=[];hs=[]
+    def add(key,a=np.nan,b=np.nan,source='',eligible=True):
+        _,group,label,unit=next(x for x in METRICS28 if x[0]==key);a=float(a);b=float(b);status,value,mode=_objective28(a,b,key,r,eligible)
+        rows.append({'ID':key,'Domaine':group,'Indicateur':label,'Unité':unit,'Avant':a,'Après':b,'Écart':b-a if np.isfinite([a,b]).all() else np.nan,'Objectif':mode,'Seuil':value,'État objectif':status,'Source / limites':source})
+    for ss,w,label in [(before,'avant','Avant'),(after,'apres','Après')]:
+        h=profile17(ss,w,q,cfg);hs.append(h)
+        for item,(_,hr) in zip(ss,h.iterrows()):
+            d={'Section':item['section'],'PK (m)':item['pk_m'],'Scénario':label,'État':hr['État'],'Cote eau (m)':hr['Cote eau (m)'],'Profondeur max (m)':hr['Profondeur max (m)'],'Vitesse (m/s)':hr['Vitesse (m/s)'],'Section active (m²)':hr['Section active (m²)'],'Surface plage (m²)':np.nan,'CV vitesse':np.nan,'Débit majeur (%)':np.nan}
+            if hr['État']=='OK':
+                try:
+                    s=item[w];grain={'D16 (mm)':20.,'D50 (mm)':20.,'D84 (mm)':20.,'rho_s':2650.,'theta_c':.045,'fraction_grains':1.,'loi':'Aucune','non_cohesif':False}
+                    m,parts=sed18_section(s,float(hr['Cote eau (m)']),float(hr['Débit (m³/s)']),cfg['zones'].get(item['section']+'|'+w,()),cfg['factor'],cfg['weighted'],grain,r['ranges'])
+                    d.update({'Surface plage (m²)':sum(x['Surface dans les plages (m²)'] for x in parts),'CV vitesse':m['CV vitesse panneaux'],'Débit majeur (%)':m['Débit majeur (%)']})
+                except (ValueError,TypeError,KeyError) as e:notes.append('Panneaux '+label+' '+item['section']+' : '+str(e))
+            details.append(d)
+    tab=pd.DataFrame(details);hyd=pd.concat(hs,ignore_index=True);aa,bb=[tab[tab.Scénario==w].reset_index(drop=True) for w in ('Avant','Après')]
+    complete=hyd['État'].eq('OK').all();notes.append(f"Hydraulique : {hyd['État'].eq('OK').sum()}/{len(hyd)} sections-scénarios résolues, Q amont = {q:g} m³/s, condition aval {cfg['mode']}.")
+    if design:
+        m=design23_metrics(geo,design,tr['sections']);add('length',m['length0'],m['length1'],'Axes SIG V23');add('sinu',m['sinu0'],m['sinu1'],'Axes SIG V23');notes.append('Reméandrage : profils appariés par identifiant, positions spatiales potentiellement différentes.')
+    elif geo:
+        valid=gis_validate(geo,tr['sections']);l,_,s=gis_metrics(valid['axis']);add('length',l,l,'Axe SIG commun (pas de tracé restauré distinct)');add('sinu',s,s,'Axe SIG commun')
+    else:
+        l=before[-1]['pk_m']-before[0]['pk_m'];add('length',l,l,'Chaînage du tronçon commun');add('sinu',source='Aucun axe SIG')
+    def mean(d,k):return _average28(d['PK (m)'],d[k]) if complete else np.nan
+    def pct(d):
+        a=mean(d,'Surface plage (m²)');b=mean(d,'Section active (m²)');return 100*a/b if np.isfinite([a,b]).all() and b>0 else np.nan
+    add('depth',mean(aa,'Profondeur max (m)'),mean(bb,'Profondeur max (m)'),'V17 · moyenne pondérée par longueur')
+    add('velocity',mean(aa,'Vitesse (m/s)'),mean(bb,'Vitesse (m/s)'),'V17 · moyenne pondérée par longueur')
+    add('rise',0 if complete else np.nan,float(max(0,(bb['Cote eau (m)']-aa['Cote eau (m)']).max())) if complete else np.nan,'Hausse positive maximale aux sections appariées ; pas une carte d’inondation')
+    add('habitat',pct(aa),pct(bb),'V17 · intégration des sections mouillées dans les plages ; proxy volumique')
+    add('cv',mean(aa,'CV vitesse'),mean(bb,'CV vitesse'),'V17 · moyenne pondérée par longueur')
+    add('major',mean(aa,'Débit majeur (%)'),mean(bb,'Débit majeur (%)'),'V17 · débit par panneau ; pas une preuve de connexion longitudinale')
+    ann=state.get('annex26saved');ann_record=ann[1] if ann and ann[0]==reach_geometry_id(tr) else None
+    if ann_record and complete:
+        rr=annex26_config(tr,ann_record);av=annex26_row(hs[0],rr,'Avant');ap=annex26_row(hs[1],rr,'Après');add('entry',av[2],ap[2],'Seuil V26 · recalcul au débit V28')
+    else:add('entry',source='Annexe non définie / incompatible ou hydraulique incomplète')
+    current=annex26_current(state);stats=current[7] if current else None
+    if stats is not None and len(stats)==2:
+        d=stats.set_index('Scénario');coverage=float(d['Couverture commune / période (%)'].min());f=d['Fréquence sur jours communs (%)'];raw=state['rawhyd10'];add('connected',f['Avant'],f['Après'],f"V26 · {raw[2]} à {raw[3]} · couverture commune {coverage:.1f} %",coverage>=r['coverage']);notes.append(f'Fréquence V26 : couverture {coverage:.1f} %, minimum choisi {r["coverage"]:g} %.')
+    else:add('connected',source='Chronique et calcul V26 compatible nécessaires')
+    if design and design['axis']!=design['base']:
+        for key in ('cut','fill'):add(key,source='Non estimable : axes distincts, pas de terrain commun pour le terrassement global')
+    else:
+        try:
+            areas=[earthwork(x['avant'],x['apres']) for x in before];pk=[x['pk_m'] for x in before];L=pk[-1]-pk[0];ok=all(x['same_extent'] for x in areas)
+        except ValueError:ok=False
+        for key,field in [('cut','cut'),('fill','fill')]:add(key,0 if ok else np.nan,_average28(pk,[x[field] for x in areas])*L if ok else np.nan,'Moyenne des aires extrêmes, emprises communes déclarées' if ok else 'Emprises transversales incompatibles')
+    sed=current27(state)
+    if sed and np.isclose(sed[1]['q'],q,rtol=0,atol=1e-8):
+        _,sr,biefs,sums,*_=sed;sums=sums.set_index('Scénario');warn=bool(sums['Biefs en alerte'].sum());src=f"V27 · {sr['hours']:g} h · {sr['law']} · hydraulique figée"+(' · alerte >20 % profondeur' if warn else '')
+        for key,field in [('erosion','Déblai potentiel (m³)'),('deposit','Dépôt potentiel (m³)')]:add(key,sums.loc['Avant',field],sums.loc['Après',field],src,not warn)
+        dz=biefs.groupby('Scénario')['Épaisseur équivalente (m)'].apply(lambda x:x.abs().max());add('dz',dz['Avant'],dz['Après'],src,not warn)
+    else:
+        for key in ('erosion','deposit','dz'):add(key,source='Bilan V27 compatible au même débit requis')
+    if not complete:notes.append('Hydraulique incomplète : aucun agrégat hydraulique global, ni évaluation de seuil d’annexe instantanée.')
+    return pd.DataFrame(rows),tab,hyd,notes
+
+
+def current28(state):
+    v=state.get('result28');r=state.get('config28saved');tr=state.get('troncon11')
+    try:return v if v and r and tr and r[0]==reach_geometry_id(tr) and v[0]==signature28(state,r[1]) else None
+    except (ValueError,KeyError,TypeError):return None
+
+
+def fig28(result):
+    rows=result[0];f=make_subplots(rows=2,cols=2,subplot_titles=('Profondeur maximale (m)','Vitesse moyenne (m/s)','Volume actif dans les plages (%)','Débit en lit majeur (%)'))
+    for i,key in enumerate(('depth','velocity','habitat','major')):
+        r=rows[rows.ID==key].iloc[0]
+        for label,color in [('Avant','#087BA5'),('Après','#648D3D')]:
+            f.add_trace(go.Bar(x=[label],y=[r[label]],name=label,marker_color=color,legendgroup=label,showlegend=i==0,hovertemplate='%{y:.3g}<extra></extra>'),row=i//2+1,col=i%2+1)
+    f.update_layout(height=470,legend=dict(orientation='h'),margin=dict(l=40,r=20,t=70,b=30));return f
+
+
+def export28(record,result):
+    buf=io.BytesIO();rows,details,hyd,notes=result
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        rows.to_excel(w,sheet_name='Indicateurs',index=False);details.to_excel(w,sheet_name='Sections',index=False);hyd.to_excel(w,sheet_name='Hydraulique',index=False);pd.DataFrame({'Hypothèses':[LIMITS28,*notes],'Paramètres':[json.dumps(record,ensure_ascii=False)]+['']*len(notes)}).to_excel(w,sheet_name='Hypothèses',index=False)
+    return buf.getvalue()
+
+
+def report28(pdf,state):
+    v=current28(state)
+    if not v:return
+    from matplotlib.figure import Figure
+    import textwrap
+    _,record,result=v;rows,_,_,notes=result
+    for start in range(0,len(rows),8):
+        f=Figure(figsize=(8.27,11.69));f.text(.08,.95,'Évaluation multicritère | V28',fontsize=17,weight='bold',color='#06464B');f.text(.08,.91,f"Q amont = {record['q']:g} m³/s · objectifs utilisateur, sans note globale",fontsize=10)
+        a=f.add_axes([.08,.40,.84,.46]);a.axis('off');d=rows.iloc[start:start+8]
+        def fmt(x):return f'{x:.3g}' if np.isfinite(x) else '—'
+        cells=[[ '\n'.join(textwrap.wrap(x['Indicateur'],32))+'\n('+x['Unité']+')',fmt(x['Avant']),fmt(x['Après']),x['État objectif']+('\n'+x['Objectif']+'\n'+fmt(x['Seuil']) if x['Objectif']!='Sans objectif' else '')] for _,x in d.iterrows()]
+        t=a.table(cellText=cells,colLabels=['Indicateur','Avant','Après','Objectif'],colWidths=[.49,.14,.14,.23],cellLoc='left',bbox=[0,0,1,1]);t.auto_set_font_size(False);t.set_fontsize(9)
+        for (i,j),c in t.get_celld().items():c.set_edgecolor('#dbe3e5');c.set_facecolor('#06464B' if i==0 else '#f5f7f6');c.get_text().set_color('white' if i==0 else '#17343b')
+        f.text(.08,.35,'Hypothèses et limites',fontsize=11,weight='bold');f.text(.08,.32,'\n'.join(textwrap.wrap(LIMITS28,102)),fontsize=8,va='top',linespacing=1.4);f.text(.08,.14,'\n'.join(textwrap.wrap(notes[0],100)),fontsize=9,va='top');pdf.savefig(f)
+
+
+def v28_tests():
+    checks=[]
+    def ck(n,v):checks.append({'Test':'V28 : '+n,'Réussi':bool(v)})
+    p,s=territory22_example();tr=s['troncon11'];geo=s['gis15'];gid=reach_geometry_id(tr)
+    r=config28(dict(q=20,targets={'rise':{'mode':'Maximum après','value':.1},'habitat':{'mode':'Variation minimale','value':0},'connected':{'mode':'Minimum après','value':50},'erosion':{'mode':'Maximum après','value':100}}))
+    res=run28(s,r);d=res[0].set_index('ID');ck('quinze indicateurs',len(d)==15 and d.index.is_unique);ck('dix états hydrauliques',res[2]['État'].eq('OK').all() and len(res[2])==10);ck('plages bornées',d.loc['habitat',['Avant','Après']].between(0,100).all());ck('pondération trapézoïdale',np.isclose(_average28([0,2,10],[0,2,10]),5));ck('objectif atteint',d.loc['rise','État objectif']=='Atteint');ck('objectif non atteint',_objective28(1,2,'rise',r)[0]=='Non atteint');ck('données manquantes non assimilées à zéro',np.isnan(d.loc['erosion','Après']) and d.loc['erosion','État objectif']=='Non évaluable');ck('sans objectif par défaut',d.loc['depth','État objectif']=='Sans objectif');ck('terrassement connu',d.loc['cut','Après']>0);ck('graphique',len(fig28(res).data)==8);ck('Excel',export28(r,res)[:2]==b'PK')
+    s['config28saved']=(gid,r);s['result28']=(signature28(s,r),r,res);ck('résultat valide',current28(s) is not None);ck('JSON objectifs',read_workspace(workspace_bytes(p,s))[1]['config28saved'][1]==r)
+    s['config28saved']=(gid,dict(r,q=30));ck('changement du débit invalide résultat',current28(s) is None);s['config28saved']=(gid,r)
+    a=annex26_config(tr,dict(name='Annexe fictive',side='Gauche',inlet='P02',outlet='P04',crest0=102.,crest1=100.8,exit0=102.,exit1=100.8,width0=2.,width1=3.,coeff=1.5));qs=[10.,20.,30.];cfg=s.get('config17saved',(None,{}))[1];curve=annex26_curve(tr,geo,None,a,qs,cfg);raw=(pd.DataFrame({'date':pd.date_range('2026-01-01',periods=4),'Q':[20,20,20,100]}),'Fictif',pd.Timestamp('2026-01-01').date(),pd.Timestamp('2026-01-05').date());day,stats=annex26_daily(curve,a,raw[0],raw[2],raw[3]);s['rawhyd10']=raw;s['annex26saved']=(gid,a);s['annex26result']=(annex26_signature(tr,geo,None,a,qs,cfg,raw),a,qs,cfg,True,curve,day,stats)
+    ck('nouvelle source invalide tableau',current28(s) is None);v=run28(s,r)[0].set_index('ID');ck('connexion calculée au débit choisi',v.loc['entry','Avant']<0<v.loc['entry','Après']);ck('couverture insuffisante : objectif non évaluable',v.loc['connected','État objectif']=='Non évaluable' and v.loc['connected','Après']==100)
+    v=run28(s,dict(r,coverage=50))[0].set_index('ID');ck('objectif connexion sur couverture choisie',v.loc['connected','État objectif']=='Atteint')
+    sr=config27(tr,dict(q=20,hours=1,rho=2650,upstream=.05,law='MPM-WP',confirmed=True,cells=defaults27(tr,5).to_dict('records')));b,t,h=run27(tr,geo,None,sr,cfg);s['config27saved']=(gid,sr);s['result27']=(signature27(tr,geo,None,sr,cfg),sr,b,t,h,cfg);v=run28(s,r)[0].set_index('ID');ck('bilan sédimentaire même débit',np.isclose(v.loc['erosion','Après'],t.iloc[1]['Déblai potentiel (m³)']));v=run28(s,dict(r,q=30))[0].set_index('ID');ck('bilan autre débit exclu',np.isnan(v.loc['erosion','Après']))
+    s['design23']=dict(base=geo['axis'],axis=design23_generate(geo['axis'],20,2),name='Essai');v=run28(s,r)[0].set_index('ID');ck('reméandrage pris en compte',v.loc['length','Après']>v.loc['length','Avant']);ck('terrassement global non extrapolé',np.isnan(v.loc['cut','Après']));ck('ancien bilan sédimentaire exclu',np.isnan(v.loc['erosion','Après']))
+    s.pop('design23');s['config17saved']=(gid,dict(cfg,mode='cote',stage=10000));v=run28(s,r)[0].set_index('ID');ck('hydraulique incomplète exclue',np.isnan(v.loc['depth','Après']) and v.loc['rise','État objectif']=='Non évaluable')
+    s['config17saved']=('obsolete',cfg)
+    try:run28(s,r);ck('réglages hydrauliques périmés refusés',False)
+    except ValueError:ck('réglages hydrauliques périmés refusés',True)
+    try:config28(dict(r,ranges=[1,0,1,2]));ck('plages invalides refusées',False)
+    except ValueError:ck('plages invalides refusées',True)
+    return pd.DataFrame(checks)
+
+
+def all_tests28():return pd.concat([all_tests27(),v28_tests()],ignore_index=True)

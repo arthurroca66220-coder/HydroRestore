@@ -4,7 +4,7 @@ NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Territoire V22','Carte du projet','map',True),('Cartographie V15','Réglages SIG avancés','map',False)]),
  ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Morphologie V25','Mouilles, radiers et bancs','landscape',True),('Annexes V26','Reconnexion des annexes','water',True),('Bilan sédimentaire V27','Évolution du lit','layers',True),('Vue 3D V24','Vue 3D avant / après','view_in_ar',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
- ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
+ ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Évaluation V28','Évaluation multicritère','assessment',True),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
 
 
@@ -66,16 +66,20 @@ def stale_notice16(st,p,page):
     if page in ('Sédiments V18','Exports et sauvegarde','Contrôle qualité V14') and state.get('result18') and not sed18_current(tr,p,state):messages.append('Transport sédimentaire V18')
     if page in ('Bilan sédimentaire V27','Exports et sauvegarde','Contrôle qualité V14') and state.get('result27') and not current27(state):messages.append('Bilan sédimentaire V27')
     if page in ('Annexes V26','Exports et sauvegarde','Contrôle qualité V14') and state.get('annex26result') and not annex26_current(state):messages.append('Reconnexion V26')
+    if page in ('Évaluation V28','Exports et sauvegarde','Contrôle qualité V14') and state.get('result28') and not current28(state):messages.append('Évaluation multicritère V28')
     if messages:st.warning('À recalculer : '+', '.join(messages)+'. Les paramètres du projet ont changé.')
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V27 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V28 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
     st.markdown(CSS21+CSS22+CSS23,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
     def go_to(target):st.session_state.hr_page=target
     page=st.session_state.hr_page
+    if page!='Évaluation V28':
+        for k in list(st.session_state.keys()):
+            if k.startswith('baseline28'):st.session_state.pop(k,None)
     if page!='Bilan sédimentaire V27':
         for k in list(st.session_state.keys()):
             if k.startswith('baseline27'):st.session_state.pop(k,None)
@@ -324,7 +328,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','morph25journal','morph25undo','morph25preview','annex26saved','annex26result','config27saved','result27','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','morph25journal','morph25undo','morph25preview','annex26saved','annex26result','config27saved','result27','config28saved','result28','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -366,12 +370,16 @@ def workspace():
                     if st.session_state.get(k,(None,))[0]!=key20:st.session_state.pop(k,None)
 
         except ValueError as e:st.warning(str(e))
+    elif page=='Évaluation V28':
+        assessment28_page(st,p,rev,go_to)
     elif page=='Contrôle qualité V14':
         quality_page14(st,p)
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
         st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
         st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
+        st.markdown('**V28 :** évaluation multicritère à objectifs explicites, sans note écologique. '+LIMITS28)
+        st.markdown('**V27 :** bilan sédimentaire conservatif par bief, hydraulique figée. '+LIMITS27)
         st.markdown('**V26 :** diagnostic des seuils de connexion latérale, surverse libre potentielle et fréquence sur chronique, sans réseau hydraulique couplé.')
         st.markdown('**V25 :** interventions géométriques longitudinales, mouilles, radiers et bancs, avec volumes indicatifs et modification des profils projetés.')
         st.markdown('**V24 :** maillage 3D du corridor, profils et surfaces d’eau géométriques avant / après. Aucun MNT ni simulation 2D.')
@@ -396,7 +404,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests26();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests28();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -739,7 +747,7 @@ def project_dashboard21(st,p,go_to):
 def guide20(st,go_to):
     en=st.session_state.get('fr20_language')=='English'
     st.header('Getting started' if en else 'Guide de démarrage')
-    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V27 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V28 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
     if en:
         st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
 
@@ -777,7 +785,7 @@ def guide20(st,go_to):
     st.button('Scientific documentation' if en else 'Documentation scientifique',key='guidedoc20',on_click=go_to,args=('Documentation',))
     st.caption('FluvioRestore · Arthur ROCA. Conditions de réutilisation à préciser par l’auteur / reuse terms to be confirmed by the author.')
 
-STEPS22=[('Territoire V22','Territoire','Territory','map'),('Tronçon V11','État initial','Baseline','terrain'),('Restauration V22','Restauration','Restoration','edit'),('Hydraulique V17','Simulation','Simulation','water'),('Contrôle qualité V14','Évaluation','Assessment','fact_check'),('Exports et sauvegarde','Rapport','Report','description')]
+STEPS22=[('Territoire V22','Territoire','Territory','map'),('Tronçon V11','État initial','Baseline','terrain'),('Restauration V22','Restauration','Restoration','edit'),('Hydraulique V17','Simulation','Simulation','water'),('Évaluation V28','Évaluation','Assessment','fact_check'),('Exports et sauvegarde','Rapport','Report','description')]
 REACH_PAGES22={'Tronçon V11','Cartographie V15','Lignes eau V12','Hydraulique V17','Hydromorphologie V13','Sédiments V18'}
 CSS22="""<style>.fr22-step{font-size:.77rem;letter-spacing:.1em;color:#087BA5;font-weight:700;margin-bottom:.3rem}.fr22-section{color:#06464B;font-weight:750;font-size:1.15rem;margin:.5rem 0}.fr22-intro{border-left:4px solid #648D3D;padding:.6rem 1rem;margin:1rem 0;background:#f1f6f3;color:#234c4b;border-radius:0 10px 10px 0}</style>"""
 
@@ -836,6 +844,7 @@ def restore_page22(st,p,rev,go_to):
     for col,fig,label in zip(st.columns(2),paired_profiles21(item['avant'],item['apres'],relative=not aligned),['Avant','Après']):
         with col:st.markdown('**'+label+' restauration**');chart21(st,fig,width='stretch',key='rest22plot'+label)
     st.caption('Comparaison géométrique sans eau. '+('Repère vertical commun déclaré.' if aligned else 'Hauteurs relatives au fond de chaque profil.'))
+    st.button('Évaluation multicritère du projet',key='assess28fromrest',on_click=go_to,args=('Évaluation V28',))
     st.subheader('Modifier la géométrie après restauration')
     direct_troncon_profile(st,item,'apres',rev)
     st.info('Pour les interventions paramétriques existantes (banquettes, reprofilage, élargissement), utiliser le transfert explicite depuis Tronçon fluvial. Le tracé en plan est modifiable dans Reméandrage cartographique.')
@@ -1288,6 +1297,58 @@ def sediment_page27(st,p,rev,go_to):
     elif v:st.info('Paramètres modifiés : relancer le calcul.')
     st.warning(LIMITS27);st.markdown('[Référence : continuité sédimentaire / équation d’Exner (USACE)](https://www.hec.usace.army.mil/confluence/rasdocs/rassed1d/1d-sediment-transport-technical-reference-manual/sediment-continuity)')
     st.button('Retour à la restauration',key='s27return',on_click=go_to,args=('Restauration V22',))
+
+
+def assessment28_page(st,p,rev,go_to):
+    state=st.session_state;tr=state.get('troncon11')
+    st.header('05 · Évaluation multicritère du projet')
+    st.caption('Comparer les effets physiques du projet aux objectifs que vous définissez. Aucun score écologique arbitraire.')
+    if not tr:
+        st.info('Définir un tronçon avant l’évaluation.');st.button('Carte du projet',key='a28map',on_click=go_to,args=('Territoire V22',));return
+    try:tr,geo,design,cfg,*_=inputs28(state)
+    except (ValueError,TypeError,KeyError) as e:
+        st.warning(str(e));st.button('Tronçon et référentiel',key='a28tr',on_click=go_to,args=('Tronçon V11',));st.button('Réglages V17',key='a28cfg',on_click=go_to,args=('Hydraulique V17',));st.button('Reméandrage',key='a28axis',on_click=go_to,args=('Reméandrage V23',));return
+    gid=reach_geometry_id(tr);k=gid[:12]+str(rev);saved=state.get('config28saved');r=saved[1] if saved and saved[0]==gid else config28({'q':p['Q']})
+    if saved and saved[0]!=gid:st.warning('Géométrie modifiée : définir à nouveau les objectifs de l’évaluation.')
+    st.info('Tronçon : '+str(tr.get('source','Non documenté'))+' · condition aval '+cfg['mode']+' · '+('axes avant/après distincts ou définis dans V23' if design else 'chaînage commun')+'.')
+    c=st.columns(2);q=c[0].number_input('Débit amont de comparaison (m³/s)',.001,10000.,float(r['q']),key='a28q'+k);cover=c[1].number_input('Couverture minimale pour juger la fréquence V26 (%)',0.,100.,float(r['coverage']),key='a28cover'+k)
+    c=st.columns(4);rg=[c[i].number_input(label,0.,100.,float(r['ranges'][i]),key='a28rg'+str(i)+k) for i,label in enumerate(['Profondeur min (m)','Profondeur max (m)','Vitesse min (m/s)','Vitesse max (m/s)'])]
+    st.caption('Les plages de profondeur et vitesse sont des hypothèses de travail, non des exigences biologiques validées.')
+    with st.expander('Définir les objectifs du projet',expanded=True):
+        st.caption('Seuils dans l’unité de chaque indicateur ; variation = après − avant. Aucun objectif n’est imposé par défaut.')
+        base=pd.DataFrame([{'ID':key,'Indicateur':label,'Unité':unit,'Objectif':r['targets'].get(key,{}).get('mode','Sans objectif'),'Seuil':r['targets'].get(key,{}).get('value',0.)} for key,group,label,unit in METRICS28])
+        basekey='baseline28'+k
+        if basekey not in state:state[basekey]=base
+        edited=st.data_editor(state[basekey],disabled=['ID','Indicateur','Unité'],column_config={'ID':None,'Objectif':st.column_config.SelectboxColumn('Objectif',options=MODES28,required=True),'Seuil':st.column_config.NumberColumn('Seuil',required=True)},hide_index=True,num_rows='fixed',width='stretch',key='a28targets'+k)
+    try:record=config28(dict(q=q,ranges=rg,coverage=cover,targets={x.ID:{'mode':x.Objectif,'value':x.Seuil} for x in edited.itertuples()}));sig=signature28(state,record)
+    except (ValueError,TypeError,KeyError) as e:st.error(str(e));return
+    c=st.columns(2)
+    if c[0].button('Enregistrer les objectifs',key='a28save'):
+        state['config28saved']=(gid,record);state.pop('report20',None);state.pop('zip20',None);st.success('Objectifs enregistrés dans le JSON du projet.')
+    if c[1].button('Évaluer le projet',key='a28run',type='primary'):
+        state.pop('result28',None)
+        try:
+            with st.spinner('Calcul hydraulique et consolidation des indicateurs…'):result=run28(state,record)
+            state['config28saved']=(gid,record);state['result28']=(sig,record,result);state.pop('report20',None);state.pop('zip20',None)
+        except (ValueError,TypeError,KeyError,RuntimeError) as e:st.error(str(e))
+    v=state.get('result28')
+    if v and v[0]==sig:
+        rows,details,hyd,notes=v[2];defined=rows[rows.Objectif!='Sans objectif'];c=st.columns(4)
+        for col,label,count in zip(c,['Indicateurs disponibles','Objectifs atteints','Objectifs non atteints','Objectifs non évaluables'],[int(rows[['Avant','Après']].notna().all(axis=1).sum()),int(defined['État objectif'].eq('Atteint').sum()),int(defined['État objectif'].eq('Non atteint').sum()),int(defined['État objectif'].eq('Non évaluable').sum())]):col.metric(label,count)
+        st.caption('Nombre d’indicateurs et d’objectifs, jamais une note de qualité globale.')
+        chart21(st,fig28(v[2]),width='stretch',key='a28chart')
+        for group,d in rows.groupby('Domaine',sort=False):
+            st.subheader(group);st.dataframe(d.drop(columns=['ID','Domaine']),hide_index=True,width='stretch',column_config={x:st.column_config.NumberColumn(x,format='%.3f') for x in ('Avant','Après','Écart','Seuil')})
+        with st.expander('Détail des sections et hypothèses'):
+            for note in notes:st.write(note)
+            st.dataframe(details,hide_index=True,width='stretch');st.dataframe(hyd,hide_index=True,width='stretch')
+        st.download_button('Exporter l’évaluation (Excel)',export28(record,v[2]),'evaluation_multicritere.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',key='a28xls',on_click='ignore');st.download_button('Exporter les indicateurs (CSV)',rows.to_csv(index=False),'evaluation_multicritere.csv','text/csv',key='a28csv',on_click='ignore')
+    elif v:st.warning('Réglages ou résultats sources modifiés : relancer l’évaluation.')
+    else:st.info('Lancer l’évaluation pour afficher les indicateurs réellement calculés.')
+    st.warning(LIMITS28)
+    st.subheader('Compléter les données et les calculs')
+    c=st.columns(3);c[0].button('Annexes V26',key='a28ann',on_click=go_to,args=('Annexes V26',));c[1].button('Bilan sédimentaire V27',key='a28sed',on_click=go_to,args=('Bilan sédimentaire V27',));c[2].button('Contrôle qualité',key='a28qc',on_click=go_to,args=('Contrôle qualité V14',))
+    st.button('Rapport et sauvegarde',key='a28report',on_click=go_to,args=('Exports et sauvegarde',),type='primary')
 
 
 if __name__=='__main__':
