@@ -71,7 +71,7 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V30.1 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V30.2 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
     st.markdown(CSS21+CSS22+CSS23,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
@@ -92,7 +92,7 @@ def workspace():
     if page!='Hydromorphologie V13':
         for k in list(st.session_state.keys()):
             if k.startswith('hm14base'):st.session_state.pop(k,None)
-    guided301_nav(st,page,go_to)
+    navigation302(st,page,go_to)
     if page=='Mode historique V5.2':
         st.caption('Version historique conservée ; les réglages de ce mode restent indépendants du projet courant.')
         application(); return
@@ -106,21 +106,23 @@ def workspace():
         st.info('Ouvrir une nouvelle session ou réimporter une sauvegarde JSON si disponible. Les données existantes ne sont pas effacées automatiquement.')
         return
     p=st.session_state.project6
-    if page not in ('Accueil','Atelier guidé','Résultats guidés'):global_sidebar(st)
+    global_sidebar(st)
     st.sidebar.divider()
     st.sidebar.caption(p['nom'])
     try:st.sidebar.download_button('Sauvegarder le projet JSON',workspace_bytes(p,st.session_state),'fluviorestore_projet.json','application/json',on_click='ignore',key='guidedcentralSave')
     except (ValueError,TypeError,KeyError) as exc:st.sidebar.warning('Sauvegarde indisponible : '+str(exc))
-    if page in ('Accueil','Atelier guidé','Résultats guidés'):
+    if page in ('Projet guidé','Atelier guidé','Résultats guidés'):
         guided301_page(st,p,st.session_state.rev6,go_to,page);return
     p=st.session_state.project6; a,b=p['avant'],p['apres']; Q,d50,tc=p['Q'],p['d50'],p['tc']; rev=st.session_state.rev6
     if page not in ('Accueil','Assistant V16','Guide V20'):
         stale_notice16(st,p,page)
+    if page in ('Projet et topographie','Éditeur de restauration','Diagnostic hydraulique','Hydrologie','Sédiments et sensibilité','Mesures de terrain','Science V9'):
+        st.caption('Périmètre : section locale indépendante du tronçon. Pour modifier ou simuler le tronçon complet, utilisez les outils correspondants.')
     if page in REACH_PAGES22 and not st.session_state.get('troncon11'):
         st.header('Préparer le tronçon de votre étude')
         st.info('Aucun tronçon défini. Créez-le depuis un axe géographique, l’assistant ou un CSV. Aucun exemple n’est chargé automatiquement.')
-        st.button('Ouvrir la carte du projet',key='guard22map',type='primary',on_click=go_to,args=('Territoire V22',))
-        st.button('Assistant de création',key='guard22wiz',on_click=go_to,args=('Assistant V16',))
+        st.button('Créer ou importer un tronçon',key='guard22wiz',type='primary',on_click=go_to,args=('Projet guidé',))
+        st.button('Ouvrir la carte du projet (facultatif)',key='guard22map',on_click=go_to,args=('Territoire V22',))
         return
     if page=='Territoire V22':
         territory_page22(st,p,rev,go_to)
@@ -143,7 +145,7 @@ def workspace():
     elif page=='Assistant V16':
         wizard16(st,p)
     elif page=='Accueil':
-        landing22(st,p,go_to)
+        dashboard302(st,p,go_to)
     elif page=='Projet et topographie':
         st.header('Configurer le projet')
         st.caption('Le nom du projet, Q, D50 et le seuil de Shields sont modifiables dans la barre latérale, rubrique Paramètres du projet.')
@@ -700,7 +702,7 @@ def welcome21(st,go_to):
     st.markdown(f'<section class="fr21-hero"><img class="fr21-logo" src="data:image/png;base64,{LOGO_WHITE21}" alt="FluvioRestore"><div class="fr21-label">{label}</div><h1>{title}</h1><p>{sub}</p></section>',unsafe_allow_html=True)
     st.caption('Photo illustrative (not a project result): Steve Hillebrand / USFWS, public domain.' if en else 'Photographie illustrative (pas un résultat de projet) : Steve Hillebrand / USFWS, domaine public. [Source](https://commons.wikimedia.org/wiki/File:Meandering_river_aerial_photography.jpg)')
     cols=st.columns(3)
-    cols[0].button('New project' if en else 'Créer un projet',type='primary',icon=':material/add:',key='fr21new',width='stretch',on_click=go_to,args=('Assistant V16',))
+    cols[0].button('New project' if en else 'Créer un projet',type='primary',icon=':material/add:',key='fr21new',width='stretch',on_click=go_to,args=('Projet guidé',))
     cols[1].button('Restoration editor' if en else 'Ouvrir l’atelier',icon=':material/edit:',key='fr21edit',width='stretch',on_click=go_to,args=('Éditeur de restauration',))
     cols[2].button('Getting started' if en else 'Guide & exemples',icon=':material/menu_book:',key='homeguide20',width='stretch',on_click=go_to,args=('Guide V20',))
     st.caption('Arthur ROCA · V'+VERSION+' · '+('Exploratory prototype; field validation required.' if en else 'Prototype exploratoire ; validation indépendante sur le terrain nécessaire.'))
@@ -778,7 +780,7 @@ def guide20(st,go_to):
 **4. Calculer.** Définir Q amont, les rugosités et la condition aval dans Hydraulique avancée. Calculer ensuite le transport sédimentaire. Examiner les avertissements et les états exclus.
 
 **5. Valider et exporter.** Comparer à des mesures indépendantes, vérifier le contrôle qualité et sauvegarder le projet JSON complet. Relancer les calculs après réouverture.""")
-    st.button('New project' if en else 'Créer un nouveau projet',key='guidewizard20',on_click=go_to,args=('Assistant V16',))
+    st.button('New project' if en else 'Créer un nouveau projet',key='guidewizard20',on_click=go_to,args=('Projet guidé',))
     st.subheader('Downloadable examples' if en else 'Projets d’exemple téléchargeables')
     for kind,name_fr,name_en in [('section','Section unique – avant/après','Single cross-section – before/after'),('troncon','Tronçon fictif de 400 m – V17 préconfigurée','Synthetic 400 m reach – V17 settings')]:
         p,state=example20(kind)
@@ -805,7 +807,7 @@ def landing22(st,p,go_to):
     st.markdown(f'<section class="fr21-hero"><img class="fr21-logo" src="data:image/png;base64,{LOGO_WHITE21}" alt="FluvioRestore"><div class="fr21-label">'+('RIVER RESTORATION · PROJECT WORKSPACE' if en else 'RESTAURATION FLUVIALE · ESPACE DE PROJET')+'</div><h1>'+('Bring rivers back to life.' if en else 'Redonner vie aux cours d’eau.')+'</h1><p>'+('Design and compare restoration scenarios, from territory to scientific assessment.' if en else 'Construire et comparer des scénarios de restauration, du territoire au diagnostic scientifique.')+'</p></section>',unsafe_allow_html=True)
     st.caption('Photo illustrative · Steve Hillebrand / USFWS, domaine public. [Source](https://commons.wikimedia.org/wiki/File:Meandering_river_aerial_photography.jpg)')
     c=st.columns(3)
-    c[0].button('New project' if en else 'Créer un projet',type='primary',width='stretch',key='new22',on_click=go_to,args=('Assistant V16',))
+    c[0].button('New project' if en else 'Créer un projet',type='primary',width='stretch',key='new22',on_click=go_to,args=('Projet guidé',))
     c[1].button('Open saved project' if en else 'Ouvrir une sauvegarde',width='stretch',key='open22',on_click=go_to,args=('Exports et sauvegarde',))
     c[2].button('Project map' if en else 'Carte du projet',width='stretch',key='map22',on_click=go_to,args=('Territoire V22',))
     with st.expander('Example / Exemple fictif de démonstration'):
@@ -1493,8 +1495,8 @@ def guided301_page(st,p,rev,go_to,page):
     def perform(fn):
         try:fn()
         except (ValueError,TypeError,KeyError,OverflowError,RuntimeError) as e:st.error(str(e))
-    if page=='Accueil':
-        st.title('FluvioRestore');st.write('Concevoir une restauration fluviale et comparer ses effets. La cartographie est facultative.')
+    if page=='Projet guidé':
+        st.title('Créer ou ouvrir un projet');st.write('Choisissez une géométrie estimée, importez vos profils ou ouvrez une sauvegarde. La cartographie est facultative.')
         if tr:
             st.success(f"Projet actif : {p['nom']} · {len(tr['sections'])} sections")
             c=st.columns(2);c[0].button('Continuer la restauration',type='primary',width='stretch',on_click=go_to,args=('Atelier guidé',));c[1].button('Calculer les résultats',width='stretch',on_click=go_to,args=('Résultats guidés',))
@@ -1530,7 +1532,7 @@ def guided301_page(st,p,rev,go_to,page):
     if not tr:
         st.warning('Aucun tronçon défini pour le calcul hydraulique.')
         if net and net.get('edges'):st.info('Le réseau est conservé. Le partage de débit entre bras n’est pas encore calculable.');st.button('Retour au réseau',on_click=go_to,args=('Réseau V29',))
-        st.button('Créer ou importer un tronçon',type='primary',on_click=go_to,args=('Accueil',));return
+        st.button('Créer ou importer un tronçon',type='primary',on_click=go_to,args=('Projet guidé',));return
     st.caption(p['nom']+' · '+str(tr.get('source',''))+' · '+str(tr.get('reference','')))
     if not tr.get('aligned'):
         st.warning('Le référentiel commun doit être confirmé avant une comparaison de cotes ou de volumes.');st.button('Vérifier les profils et le référentiel',type='primary',on_click=go_to,args=('Tronçon V11',));return
@@ -1581,6 +1583,66 @@ def guided301_page(st,p,rev,go_to,page):
     with st.expander('Analyses complémentaires et rapports'):
         for target,label in [('Hydraulique V17','Réglages hydrauliques avancés'),('Hydrologie','Chroniques hydrologiques (profil local distinct)'),('Sédiments V18','Transport sédimentaire'),('Évaluation V28','Objectifs multicritères'),('Validation V19','Validation scientifique'),('Exports et sauvegarde','Rapports complets (incluent le profil local distinct)')]:st.button(label,key='guidedresult'+target,on_click=go_to,args=(target,))
     st.caption(LIMITS28)
+
+
+
+# V30.2 : espace scientifique complet, assistant facultatif, mêmes objets de projet.
+TOOLS302=(
+ ('Projet','folder_open',(('Projet guidé','Créer / importer / ouvrir','add'),('Tronçon V11','Profils en travers et tronçon','terrain'),('Projet et topographie','Section locale : topographie','straighten'),('Territoire V22','Carte du projet (facultative)','map'),('Réseau V29','Réseau multichenal (géométrie)','route'),('Cartographie V15','Réglages SIG avancés','map'),('Assistant V16','Assistant historique','settings'))),
+ ('Restauration','edit',(('Atelier guidé','Interventions sur le tronçon','edit'),('Restauration V22','Édition des sections','edit'),('Morphologie V25','Mouilles, radiers et bancs','landscape'),('Reméandrage V23','Reméandrage cartographique','map'),('Annexes V26','Reconnexion des annexes','water'),('Vue 3D V24','Vue 3D avant / après','view_in_ar'),('Éditeur de restauration','Atelier de section locale','edit'))),
+ ('Hydraulique et hydrologie','water',(('Résultats guidés','Simulation avant / après','water'),('Hydraulique V17','Hydraulique avancée du tronçon','water'),('Lignes eau V12','Lignes d’eau (moteur historique)','show_chart'),('Hydrologie','Chroniques hydrologiques (section locale)','monitoring'),('Diagnostic hydraulique','Diagnostic de section locale','water'))),
+ ('Hydromorphologie et sédiments','landscape',(('Hydromorphologie V13','Indicateurs hydromorphologiques','landscape'),('Sédiments V18','Transport sédimentaire','layers'),('Bilan sédimentaire V27','Évolution du lit','layers'),('Sédiments et sensibilité','Sensibilité (section locale)','layers'))),
+ ('Évaluation et rapports','fact_check',(('Évaluation V28','Évaluation multicritère','assessment'),('Validation V19','Validation scientifique','science'),('Mesures de terrain','Mesures de terrain (section locale)','straighten'),('Science V9','Calage et incertitudes (section locale)','science'),('Contrôle qualité V14','Contrôle qualité','fact_check'),('Exports et sauvegarde','Rapports et sauvegarde','download'),('Guide V20','Guide de démarrage','menu_book'),('Documentation','Documentation scientifique','menu_book'),('Mode historique V5.2','Mode historique V5.2','history'))))
+
+
+def navigation302(st,page,go_to):
+    st.sidebar.button('Tableau de bord',key='nav302home',icon=':material/home:',type='primary' if page=='Accueil' else 'tertiary',width='stretch',on_click=go_to,args=('Accueil',))
+    st.sidebar.caption('ESPACE SCIENTIFIQUE · V'+VERSION)
+    for group,icon,items in TOOLS302:
+        active=any(target==page for target,_,_ in items)
+        with st.sidebar.expander(group,expanded=active or (page=='Accueil' and group=='Projet'),icon=':material/'+icon+':'):
+            for target,label,symbol in items:
+                st.button(label,key='nav302'+target,icon=':material/'+symbol+':',width='stretch',type='primary' if page==target else 'tertiary',on_click=go_to,args=(target,))
+    st.sidebar.caption('Un clic ouvre chaque outil. Les modules de section locale et le réseau restent indépendants du tronçon.')
+
+
+def dashboard302(st,p,go_to):
+    state=st.session_state;tr=state.get('troncon11');net=state.get('network29');geo=state.get('gis15');v=current28(state) if tr else None
+    st.markdown(f'<section class="fr21-hero"><img class="fr21-logo" src="data:image/png;base64,{LOGO_WHITE21}" alt="FluvioRestore"><div class="fr21-label">ATELIER SCIENTIFIQUE · RESTAURATION FLUVIALE</div><h1>Concevoir et évaluer la restauration des cours d’eau.</h1><p>Topographie, hydraulique, sédiments et hydromorphologie dans un même espace de travail. La carte est facultative.</p></section>',unsafe_allow_html=True)
+    st.caption('Photographie illustrative : Steve Hillebrand / USFWS, domaine public. [Source](https://commons.wikimedia.org/wiki/File:Meandering_river_aerial_photography.jpg)')
+    c=st.columns(3)
+    c[0].button('Créer ou ouvrir un projet',type='primary',width='stretch',key='dash302create',on_click=go_to,args=('Projet guidé',))
+    c[1].button('Atelier de restauration',width='stretch',key='dash302restore',on_click=go_to,args=('Atelier guidé',))
+    c[2].button('Simuler et comparer',width='stretch',key='dash302run',on_click=go_to,args=('Résultats guidés',))
+    st.subheader('Projet actif')
+    if tr:
+        ss=tr['sections'];names=[i['section'] for i in ss]
+        st.write(p['nom']);st.caption(str(tr.get('source','Origine non renseignée'))+' · '+str(tr.get('reference','Référentiel non renseigné')))
+        c=st.columns(4);c[0].metric('Sections',len(ss));c[1].metric('Longueur du tronçon',f"{ss[-1]['pk_m']-ss[0]['pk_m']:g} m");c[2].metric('Débit de scénario',f"{p['Q']:g} m³/s");c[3].metric('Référentiel','Confirmé' if tr.get('aligned') else 'À confirmer')
+        selected=st.selectbox('Profil du tronçon',names,key='dash302profile',format_func=lambda name:f"{name} · PK {ss[names.index(name)]['pk_m']:g} m")
+        item=ss[names.index(selected)];hyd=v[2][2] if v else None
+        if hyd is not None:
+            st.caption(f"Dernier calcul compatible : {v[1]['q']:g} m³/s. Le débit global peut être différent.")
+        chart21(st,profile_fig30(item,hyd),width='stretch',key='dash302sectionplot')
+        if v:
+            valid=hyd['État'].eq('OK');st.caption(f'{int(valid.sum())}/{len(hyd)} états hydrauliques résolus.')
+            chart21(st,long_fig30(hyd),width='stretch',key='dash302water')
+        else:st.info('Aucun résultat hydraulique actuel : lancez une simulation après avoir vérifié les profils.')
+    else:
+        st.info('Aucun tronçon actif. Créez un projet ou importez des profils mesurés. Aucun tronçon fictif n’est chargé automatiquement.')
+    if net and net.get('edges'):
+        st.info(f"Réseau géographique : {len(net['edges'])} chenaux. Le partage hydraulique entre les bras n’est pas encore calculable.")
+        st.button('Ouvrir le réseau',key='dash302network',on_click=go_to,args=('Réseau V29',))
+    st.subheader('Outils de conception et d’analyse')
+    cards=[('topo','Topographie','Renseigner les profils, les altitudes et les rugosités.','Tronçon V11'),('atelier','Restauration morphologique','Élargissement, creusement, mouilles, radiers et bancs.','Morphologie V25'),('hydro','Hydraulique avancée','Lignes d’eau, conditions aval et apports latéraux.','Hydraulique V17'),('sed','Transport sédimentaire','Granulométrie, capacités de transport et mobilité.','Sédiments V18'),('gis','Cartographie facultative','Tracés, reméandrage et géométries multichenaux.','Territoire V22'),('check','Évaluation du projet','Comparer les objectifs et exporter les résultats.','Évaluation V28')]
+    for i in (0,3):
+        for col,(kind,title,desc,target) in zip(st.columns(3),cards[i:i+3]):
+            with col:
+                with st.container(border=True):
+                    st.image(module_diagram21(kind),use_container_width=True)
+                    st.markdown('**'+title+'**');st.caption(desc)
+                    st.button('Ouvrir',key='dash302card'+target,width='stretch',on_click=go_to,args=(target,))
+    st.caption('Les schémas des outils illustrent leur principe ; les graphiques du projet actif utilisent ses données réelles ou estimées. Les résultats nécessitent une validation terrain.')
 
 
 if __name__=='__main__':

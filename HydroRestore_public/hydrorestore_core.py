@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '30.1'
+VERSION = '30.2'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
