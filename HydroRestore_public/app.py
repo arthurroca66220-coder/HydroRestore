@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '12.0.1'
+VERSION = '12.1'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -1780,6 +1780,142 @@ def troncon_export(data,p,results):
     return buf.getvalue()
 
 
+# --- V12.1 : configuration directe du tronçon ---
+TR_EDIT_COLS = ['Section','PK (m)','Fond avant (m)','Fond après (m)','Pente avant (m/m)','Pente après (m/m)']
+
+
+def troncon_edit_frame(sections):
+    return pd.DataFrame([[i['section'],i['pk_m'],min(i['avant'].z),min(i['apres'].z),i['avant'].I,i['apres'].I] for i in validate_troncon(sections)],columns=TR_EDIT_COLS)
+
+
+def translate_section(s, bottom, slope):
+    bottom,slope=float(bottom),float(slope)
+    if not np.isfinite(bottom) or not np.isfinite(slope):raise ValueError('Cote de fond et pente finies requises.')
+    shift=bottom-min(s.z)
+    if shift==0 and slope==s.I:return s
+    return make_profile(s.x,np.asarray(s.z)+shift,s.left,s.right,s.n,s.nf,s.nright,slope,'Profil modifié : '+s.source[:140],s.connected)
+
+
+def edit_troncon_table(sections,frame):
+    sections=validate_troncon(sections)
+    if len(frame)!=len(sections) or not set(TR_EDIT_COLS)<=set(frame.columns) or frame[TR_EDIT_COLS].isna().any().any():
+        raise ValueError('Le tableau doit contenir une ligne complète par section.')
+    out=[]
+    for item,row in zip(sections,frame[TR_EDIT_COLS].itertuples(index=False,name=None)):
+        name,pk,za,zb,ia,ib=row
+        out.append(dict(section=str(name),pk_m=float(pk),avant=translate_section(item['avant'],za,ia),apres=translate_section(item['apres'],zb,ib)))
+    return validate_troncon(out)
+
+
+def generate_troncon(a,b,count,pk0,length,za,zb,ia,ib):
+    count=int(count);pk0,length,za,zb,ia,ib=map(float,(pk0,length,za,zb,ia,ib))
+    if not 2<=count<=TR_LIMIT or not np.isfinite([pk0,length,za,zb,ia,ib]).all() or pk0<0 or length<=0 or pk0+length>1e7:
+        raise ValueError('2 à 30 sections, longueur positive et PK entre 0 et 10 000 000 m.')
+    return validate_troncon([dict(section=f'P{i+1:02d}',pk_m=float(pk0+d),avant=translate_section(a,za-ia*d,ia),apres=translate_section(b,zb-ib*d,ib)) for i,d in enumerate(np.linspace(0,length,count))])
+
+
+def commit_troncon_edit(state,sections):
+    # Valider avant toute mutation. Le projet transversal courant n’est pas écrasé.
+    checked=validate_troncon(sections)
+    data=state['troncon11']
+    if checked==validate_troncon(data['sections']):return False
+    state['troncon11']=dict(data,sections=checked,aligned=False,source='Tronçon personnalisé · '+str(data.get('source',''))[:150].removeprefix('Tronçon personnalisé · '))
+    for key in ('tr11result','gvf12result'):state.pop(key,None)
+    state['rev6']+=1
+    return True
+
+
+def direct_troncon_profile(st,item,which,rev):
+    s=item[which]; key='tr122prof'+which+str(rev)+item['section']
+    st.caption('x en mètres de la rive gauche vers la rive droite (vue vers l’aval) ; z dans le référentiel vertical du projet. Les points doivent être classés par x croissant.')
+    st.caption('Les coordonnées sont modifiables directement, y compris par ajout ou suppression de lignes. Les limites du lit mineur doivent rester dans le profil.')
+    with st.form(key):
+        points=st.data_editor(section_frame(s),num_rows='dynamic',hide_index=True,width='stretch',key=key+'points',column_config={'x':st.column_config.NumberColumn('x (m)',required=True,format='%.4f'),'z':st.column_config.NumberColumn('z (m)',required=True,format='%.4f')})
+        c=st.columns(2);left=c[0].number_input('Limite gauche du lit mineur (m)',value=float(s.left),format='%.4f');right=c[1].number_input('Limite droite du lit mineur (m)',value=float(s.right),format='%.4f')
+        c=st.columns(3);n=c[0].number_input('Manning lit mineur',.01,.30,float(s.n),step=.005,format='%.3f');nl=c[1].number_input('Manning rive gauche',.01,.30,float(s.nf),step=.005,format='%.3f');nr=c[2].number_input('Manning rive droite',.01,.30,float(s.nright),step=.005,format='%.3f')
+        slope=st.number_input('Pente locale (m/m)',.00001,.1,float(s.I),step=.0001,format='%.5f')
+        connected=st.checkbox('Exclure les dépressions isolées',value=s.connected)
+        source=st.text_input('Origine / référence du profil',value=s.source,max_chars=200)
+        submitted=st.form_submit_button('Enregistrer ce profil',type='primary')
+    if submitted:
+        try:
+            if not 3<=len(points)<=500 or points[['x','z']].isna().any().any():raise ValueError('Entre 3 et 500 points complets par profil.')
+            edited=make_profile(points.x.to_numpy(float),points.z.to_numpy(float),left,right,n,nl,nr,slope,source,connected)
+            if edited==s:st.info('Aucune modification.');return
+            if (edited.x,edited.z)!=(s.x,s.z) and edited.source==s.source:
+                edited=replace(edited,source='Profil modifié : '+s.source[:140])
+            seq=[dict(i,**{which:edited}) if i['section']==item['section'] else i for i in st.session_state.troncon11['sections']]
+            if commit_troncon_edit(st.session_state,seq):st.rerun()
+        except (ValueError,TypeError) as e:st.error(str(e))
+
+
+def troncon_configure(st,p,data,sections,rev):
+    state=st.session_state
+    st.subheader('Configuration du tronçon')
+    st.caption('Les modifications sont enregistrées dans le projet et utilisées dans Tronçon fluvial et Lignes d’eau. Les calculs précédents sont invalidés ; reconfirmer les repères après modification.')
+    with st.expander('Créer un nouveau tronçon à partir des profils du projet',expanded=False):
+        st.write('Génère des sections régulièrement espacées à partir des deux profils du projet courant. Les fonds sont translatés selon les pentes choisies. Géométrie synthétique dérivée, à adapter aux levés de terrain.')
+        with st.form('tr122generate'+str(rev)):
+            c=st.columns(3);count=c[0].number_input('Nombre de sections',2,TR_LIMIT,len(sections));pk0=c[1].number_input('PK amont (m)',0.,1e7,float(sections[0]['pk_m']));length=c[2].number_input('Longueur (m)',.01,1e7,float(sections[-1]['pk_m']-sections[0]['pk_m']))
+            c=st.columns(2);za=c[0].number_input('Cote de fond amont avant (m)',value=float(min(sections[0]['avant'].z)),format='%.3f');zb=c[1].number_input('Cote de fond amont après (m)',value=float(min(sections[0]['apres'].z)),format='%.3f')
+            c=st.columns(2);ia=c[0].number_input('Pente avant (m/m)',.00001,.1,float(p['avant'].I),format='%.5f');ib=c[1].number_input('Pente après (m/m)',.00001,.1,float(p['apres'].I),format='%.5f')
+            confirm=st.checkbox('Je confirme le remplacement des sections du tronçon actuel')
+            if st.form_submit_button('Générer le tronçon'):
+                try:
+                    if not confirm:raise ValueError('Confirmer le remplacement avant de générer.')
+                    seq=generate_troncon(p['avant'],p['apres'],count,pk0,length,za,zb,ia,ib)
+                    if commit_troncon_edit(state,seq):
+                        state.troncon11['source']='Tronçon généré à partir du projet courant (géométrie dérivée)';st.rerun()
+                except ValueError as e:st.error(str(e))
+    st.markdown('**Tableau longitudinal modifiable**')
+    st.caption('Modifier directement les cellules. Une nouvelle cote de fond translate verticalement tout le profil, sans changer sa forme. La pente locale est indépendante du chaînage et des altitudes : vérifier leur cohérence.')
+    with st.form('tr122table'+str(rev)):
+        frame=st.data_editor(troncon_edit_frame(sections),hide_index=True,width='stretch',key='tr122grid'+str(rev),column_config={'Section':st.column_config.TextColumn(required=True,max_chars=60),'PK (m)':st.column_config.NumberColumn(required=True,min_value=0.,max_value=1e7,format='%.3f'),**{k:st.column_config.NumberColumn(required=True,format='%.4f') for k in TR_EDIT_COLS[2:4]},**{k:st.column_config.NumberColumn(required=True,min_value=.00001,max_value=.1,format='%.5f') for k in TR_EDIT_COLS[4:]}})
+        if st.form_submit_button('Enregistrer les modifications du tableau',type='primary'):
+            try:
+                if commit_troncon_edit(state,edit_troncon_table(sections,frame)):st.rerun()
+                else:st.info('Aucune modification.')
+            except (ValueError,TypeError) as e:st.error(str(e))
+    selected=st.selectbox('Section à examiner / modifier',[i['section'] for i in sections],key='tr11select'+str(rev));item=next(i for i in sections if i['section']==selected)
+    st.plotly_chart(overlay_fig(item['avant'],item['apres']),width='stretch',key='tr11section')
+    with st.expander('Modifier directement la géométrie et les paramètres de la section',expanded=False):
+        which=st.radio('Scénario à modifier',['avant','apres'],format_func=lambda x:'Avant restauration' if x=='avant' else 'Après restauration',horizontal=True,key='tr122which'+str(rev)+selected)
+        direct_troncon_profile(st,item,which,rev)
+    with st.expander('Ajouter ou dupliquer une section',expanded=False):
+        with st.form('tr122add'+str(rev)+selected):
+            defaultname=next((f'P{i:02d}' for i in range(1,100) if f'P{i:02d}' not in {s['section'] for s in sections}),'Nouvelle')
+            name=st.text_input('Identifiant de la nouvelle section',value=defaultname,max_chars=60)
+            pk=st.number_input('Nouveau PK (m)',0.,1e7,min(1e7,float(sections[-1]['pk_m'])+50.),format='%.3f')
+            mode=st.radio('Géométrie de départ',['Dupliquer la section sélectionnée','Utiliser les profils du projet courant'])
+            c=st.columns(2);za=c[0].number_input('Cote du fond avant (m)',value=float(min(item['avant'].z)),format='%.3f');zb=c[1].number_input('Cote du fond après (m)',value=float(min(item['apres'].z)),format='%.3f')
+            if st.form_submit_button('Ajouter la section',disabled=len(sections)>=TR_LIMIT):
+                try:
+                    a,b=(item['avant'],item['apres']) if mode.startswith('Dupliquer') else (p['avant'],p['apres'])
+                    seq=list(sections)+[dict(section=name,pk_m=pk,avant=translate_section(a,za,a.I),apres=translate_section(b,zb,b.I))]
+                    if commit_troncon_edit(state,seq):st.rerun()
+                except ValueError as e:st.error(str(e))
+        if len(sections)>=TR_LIMIT:st.info('Limite : 30 sections.')
+    return selected,item
+
+
+def v122_tests():
+    rows=[]
+    def check(name,v):rows.append({'Test':'V12.1 '+name,'Réussi':bool(v)})
+    sec=demo_troncon();frame=troncon_edit_frame(sec);check('table inchangée',edit_troncon_table(sec,frame)==sec)
+    frame.loc[0,['Section','PK (m)','Fond avant (m)','Pente après (m/m)']]=['Amont',10.,103.,.002]
+    new=edit_troncon_table(sec,frame);check('nom et PK modifiables',new[0]['section']=='Amont' and new[0]['pk_m']==10.);check('translation intégrale du fond',np.allclose(np.array(new[0]['avant'].z)-np.array(sec[0]['avant'].z),3.));check('pente indépendante avant/après',new[0]['apres'].I==.002 and new[0]['avant'].I==sec[0]['avant'].I)
+    bad=frame.copy();bad.loc[1,'PK (m)']=10.
+    try:edit_troncon_table(sec,bad);ok=False
+    except ValueError:ok=True
+    check('PK dupliqué refusé',ok)
+    gen=generate_troncon(sec[0]['avant'],sec[0]['apres'],4,100,300,50,51,.002,.003)
+    check('génération chaînage',len(gen)==4 and [i['pk_m'] for i in gen]==[100.,200.,300.,400.]);check('fonds indépendants',np.isclose(min(gen[-1]['avant'].z),49.4) and np.isclose(min(gen[-1]['apres'].z),50.1));check('pentes appliquées',all(i['avant'].I==.002 and i['apres'].I==.003 for i in gen))
+    state=dict(troncon11=dict(sections=sec,source='Test',reference='Commun',aligned=True),rev6=1,tr11result='ancien',gvf12result='ancien');check('édition invalide les résultats',commit_troncon_edit(state,new) and 'tr11result' not in state and 'gvf12result' not in state and state['rev6']==2 and not state['troncon11']['aligned']);check('référentiel conservé à reconfirmer',state['troncon11']['reference']=='Commun')
+    check('édition identique sans invalidation',not commit_troncon_edit(state,new) and state['rev6']==2)
+    p=dict(nom='Test',Q=20.,d50=20.,tc=.045,avant=sec[0]['avant'],apres=sec[0]['apres']);p2,s2=read_workspace(workspace_bytes(p,state));check('JSON sauvegarde sections modifiées',p2==p and s2['troncon11']==state['troncon11'])
+    return pd.DataFrame(rows)
+
+
 def troncon_page(st,p,rev):
     st.header('Tronçon fluvial · plusieurs sections')
     st.info('V11 — Diagnostic local de sections successives à débit commun. Les points d’eau sont calculés indépendamment. Pour les remous et les cotes couplées par l’équation d’énergie, ouvrir le module Lignes d’eau (V12).')
@@ -1794,10 +1930,10 @@ def troncon_page(st,p,rev):
         c1,c2=st.columns(2)
         if c1.button('Charger le CSV',disabled=file is None,key='tr11load'):
             try:
-                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=file.name[:200],reference='',aligned=False);state.pop('tr11result',None);state.rev6+=1;st.rerun()
+                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=file.name[:200],reference='',aligned=False);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
             except Exception as e:st.error('Import refusé : '+str(e))
         if c2.button('Recharger la démonstration',key='tr11demo'):
-            state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True);state.pop('tr11result',None);state.rev6+=1;st.rerun()
+            state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
     st.caption('Source : '+data['source'])
     with st.form('tr11ref'+str(rev)):
         ref=st.text_input('Référentiel vertical / repères des profils',value=data['reference'],max_chars=200)
@@ -1806,9 +1942,7 @@ def troncon_page(st,p,rev):
             if aligned and not ref.strip():st.error('Renseigner le référentiel avant de confirmer.')
             else:data['reference']=ref;data['aligned']=aligned;st.rerun()
     cols=st.columns(3);cols[0].metric('Sections',len(sections));cols[1].metric('Longueur étudiée',f'{sections[-1]["pk_m"]-sections[0]["pk_m"]:g} m');cols[2].metric('Débit commun',f'{p["Q"]:g} m³/s')
-    st.dataframe(pd.DataFrame([{'Section':i['section'],'PK (m)':i['pk_m'],'Fond avant (m)':min(i['avant'].z),'Fond après (m)':min(i['apres'].z),'Pente avant (m/m)':i['avant'].I,'Pente après (m/m)':i['apres'].I} for i in sections]),hide_index=True,width='stretch')
-    selected=st.selectbox('Section à examiner / modifier', [i['section'] for i in sections],key='tr11select'+str(rev));item=next(i for i in sections if i['section']==selected)
-    st.plotly_chart(overlay_fig(item['avant'],item['apres']),width='stretch',key='tr11section')
+    selected,item=troncon_configure(st,p,data,sections,rev)
     with st.expander('Modifier les sections avec l’atelier existant'):
         st.caption('Copier une section vers le projet courant pour utiliser l’éditeur de restauration. Puis réinjecter les profils modifiés dans le tronçon. Les paramètres globaux Q, D50 et Shields ne changent pas.')
         st.warning('Cette opération remplace les deux profils du projet courant et peut invalider ses variantes ou son brouillon. Sauvegarder le projet si nécessaire.')
@@ -1822,12 +1956,10 @@ def troncon_page(st,p,rev):
                 try:
                     new=dict(section=newname,pk_m=pk,avant=item['avant'],apres=item['apres']) if action.startswith('Mettre') else dict(section=newname,pk_m=pk,avant=p['avant'],apres=p['apres'])
                     seq=[i for i in sections if i['section']!=selected] if not action.startswith('Ajouter') else list(sections)
-                    data['sections']=validate_troncon(seq+[new]);data['aligned']=False
-                    if not action.startswith('Mettre'):data['source']='Tronçon modifié (origines multiples possibles)'
-                    state.rev6+=1;st.rerun()
+                    if commit_troncon_edit(state,seq+[new]):st.rerun()
                 except ValueError as e:st.error(str(e))
         if st.button('Retirer cette section',disabled=len(sections)<=2,key='tr11remove'):
-            data['sections']=validate_troncon([i for i in sections if i['section']!=selected]);state.rev6+=1;st.rerun()
+            if commit_troncon_edit(state,[i for i in sections if i['section']!=selected]):st.rerun()
     if data['aligned'] and st.checkbox('Afficher les sections en 3D (vue schématique)',key='tr113d'):
         which=st.radio('Scénario 3D',['Avant','Après'],horizontal=True,key='tr113dwhich');st.plotly_chart(troncon_3d(sections,'avant' if which=='Avant' else 'apres'),width='stretch');st.caption('Axe de rivière redressé, échelles visuelles déformées ; ce n’est ni une carte ni un MNT interpolé.')
     sig=troncon_signature(data,p)
@@ -2175,7 +2307,7 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V12.0.1</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V12.1</span></div>',unsafe_allow_html=True)
     nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
@@ -2423,6 +2555,7 @@ def workspace():
         except ValueError as e:st.warning(str(e))
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V12.1 :** configuration directe du tronçon : génération de sections, édition du tableau longitudinal, coordonnées et paramètres de chaque profil avant/après, duplication et suppression. Une modification invalide les résultats et nécessite de reconfirmer les repères. Les pentes locales sont indépendantes des altitudes et des PK ; vérifier leur cohérence.')
         st.markdown('**V12 :** module distinct de lignes d’eau permanentes fluviales, pas standards avec condition aval. '+GVF_LIMITS+' [Référence USACE]('+GVF_REF+').')
         st.markdown('**V11 :** diagnostic de sections indépendantes à débit commun, PK croissant de l’amont vers l’aval. Pas de ligne d’eau non uniforme. Volumes par moyenne des aires aux extrémités si repères communs et emprises identiques avant/après. [Méthode FHWA](https://highways.fhwa.dot.gov/federal-lands/pddm/dpg/earthwork-design).')
         st.markdown('**V10 :** subdivision de la débitance des banquettes horizontales internes surélevées ; recherche des racines par intervalles de cote sans traverser les sauts de connectivité. Une ambiguïté détectée entraîne un refus, non une interpolation forcée. Le balayage numérique ne garantit pas de détecter toutes les racines d’un profil complexe. Couverture des observations et du domaine commun séparées ; sauvegarde JSON version 2 et exports groupés.')
@@ -2433,7 +2566,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests(),v122_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
