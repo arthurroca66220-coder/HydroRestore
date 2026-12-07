@@ -2,7 +2,7 @@ from hydrorestore_core import *
 
 NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Territoire V22','Carte du projet','map',True),('Cartographie V15','Réglages SIG avancés','map',False)]),
- ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
+ ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Vue 3D V24','Vue 3D avant / après','view_in_ar',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
@@ -68,7 +68,7 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V23 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V24 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
     st.markdown(CSS21+CSS22+CSS23,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
@@ -110,6 +110,8 @@ def workspace():
         territory_page22(st,p,rev,go_to)
     elif page=='Reméandrage V23':
         remap_page23(st,p,rev,go_to)
+    elif page=='Vue 3D V24':
+        view24_page(st,p,rev,go_to)
     elif page=='Restauration V22':
         restore_page22(st,p,rev,go_to)
     elif page=='Guide V20':
@@ -311,7 +313,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -359,6 +361,7 @@ def workspace():
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
         st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
         st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
+        st.markdown('**V24 :** maillage 3D du corridor, profils et surfaces d’eau géométriques avant / après. Aucun MNT ni simulation 2D.')
         st.markdown('**V23 :** dessin des axes sur carte Leaflet, tracé restauré distinct, comparaison de chaînages et simulation exploratoire par axe. Le déplacement des profils est une hypothèse géométrique et non un levé du terrain.')
         st.markdown('**V22 :** parcours orienté projet, carte centrale, création explicite du tronçon depuis un axe, lecture des profils liés aux sections, contrôle des chaînages.')
         st.markdown('**V21 :** nouvelle identité graphique, accueil illustré, cartes de navigation, comparaisons relatives côte à côte, schémas de principe et logo dans le PDF. Aucun changement de modèle physique.')
@@ -380,7 +383,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests23();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests24();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -723,7 +726,7 @@ def project_dashboard21(st,p,go_to):
 def guide20(st,go_to):
     en=st.session_state.get('fr20_language')=='English'
     st.header('Getting started' if en else 'Guide de démarrage')
-    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V23 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V24 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
     if en:
         st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
 
@@ -803,7 +806,7 @@ def landing22(st,p,go_to):
 
 def restore_page22(st,p,rev,go_to):
     st.header('03 · Restauration — sections du projet')
-    st.button('Ouvrir l’atelier de reméandrage sur la carte',type='primary',key='r23fromrest',on_click=go_to,args=('Reméandrage V23',))
+    c24=st.columns(2);c24[0].button('Ouvrir l’atelier de reméandrage sur la carte',type='primary',key='r23fromrest',on_click=go_to,args=('Reméandrage V23',));c24[1].button('Visualiser le projet en 3D',key='v24fromrest',on_click=go_to,args=('Vue 3D V24',))
     state=st.session_state;tr=state.get('troncon11')
     if not tr:
         st.info('Pour une étude de section unique, utiliser l’atelier transversal. Pour un projet longitudinal, définir le tronçon depuis la carte.')
@@ -912,7 +915,7 @@ def territory_page22(st,p,rev,go_to):
                 try:
                     seq=read_troncon_csv(file_tr.getvalue());state.troncon11=dict(sections=seq,source=file_tr.name[:200],reference='',aligned=False);state.pop('gis15',None);state.rev6+=1;st.rerun()
                 except (ValueError,TypeError,KeyError) as e:st.error('Import refusé : '+str(e))
-    st.button('Concevoir un tracé restauré',key='r23frommap',type='primary',on_click=go_to,args=('Reméandrage V23',))
+    c24=st.columns(2);c24[0].button('Concevoir un tracé restauré',key='r23frommap',type='primary',on_click=go_to,args=('Reméandrage V23',));c24[1].button('Vue 3D avant / après',key='v24fromterr',on_click=go_to,args=('Vue 3D V24',))
     st.subheader('Poursuivre le projet')
     c=st.columns(3);c[0].button('État initial et levés',key='next22state',on_click=go_to,args=('Tronçon V11',),width='stretch');c[1].button('Restauration des sections',key='next22restore',on_click=go_to,args=('Restauration V22',),width='stretch');c[2].button('Simulation hydraulique',key='next22sim',on_click=go_to,args=('Hydraulique V17',),width='stretch')
     st.caption('L’atelier transversal utilise le profil local indépendant. Pour modifier la section sélectionnée du tronçon, utiliser le formulaire sous ses deux profils. Les calculs avancés utilisent les sections et PK enregistrés.')
@@ -1019,7 +1022,56 @@ def remap_page23(st,p,rev,go_to):
             fig.update_layout(xaxis_title='Chaînage propre à chaque axe (m)',yaxis_title='Cote eau (m)',height=420);chart21(st,fig,width='stretch',key='r23hydplot');st.dataframe(df,hide_index=True,width='stretch');st.download_button('Résultats hydrauliques CSV',df.to_csv(index=False),'fluviorestore_remeandrage_hydraulique.csv','text/csv',key='r23hydcsv',on_click='ignore')
         elif res:st.info('Paramètres modifiés : relancer le calcul.')
         st.warning('Le tracé ne modifie pas le terrain, la bathymétrie, les ouvrages ou la mobilité latérale. Cette simulation ne constitue pas un dimensionnement de travaux. Les résultats V23 ne sont pas transférés aux autres modules ou au PDF.')
-    st.button('Retour aux profils du tronçon',key='r23rest',on_click=go_to,args=('Restauration V22',))
+    c24=st.columns(2);c24[0].button('Retour aux profils du tronçon',key='r23rest',on_click=go_to,args=('Restauration V22',));c24[1].button('Visualiser en 3D',type='primary',key='v24frommap',on_click=go_to,args=('Vue 3D V24',))
+
+
+def view24_page(st,p,rev,go_to):
+    state=st.session_state;tr=state.get('troncon11');geo=state.get('gis15')
+    st.header('Vue 3D · corridor fluvial avant / après')
+    st.caption('Explorez le relief interpolé, les profils et les surfaces d’eau du projet. Les axes et les couleurs sont communs aux deux vues.')
+    if not tr or not geo:
+        st.info('Définir un axe et des profils dans Territoire, puis confirmer le référentiel vertical commun. Aucun tronçon fictif chargé automatiquement.')
+        st.button('Ouvrir Territoire',key='v24territory',type='primary',on_click=go_to,args=('Territoire V22',));return
+    design=design23_current(state)
+    if state.get('design23') and design is None:st.warning('Le tracé restauré enregistré est incompatible avec l’axe actuel. Il ne sera pas utilisé.')
+    try:geo,record,metrics=geometry24_inputs(tr,geo,design)
+    except (ValueError,TypeError,KeyError) as e:
+        st.warning(str(e));st.button('Vérifier le tronçon',key='v24fixtr',on_click=go_to,args=('Tronçon V11',));return
+    if geo.get('fictif'):st.warning('Projet de démonstration fictif : aucune topographie réelle.')
+    if design is None:st.info('Aucun reméandrage enregistré : la comparaison utilise le même axe pour les deux géométries.')
+    cols=st.columns(3);cols[0].metric('Longueur initiale',f"{metrics['length0']:.1f} m");cols[1].metric('Longueur projetée',f"{metrics['length1']:.1f} m");cols[2].metric('Profils par scénario',len(tr['sections']))
+    with st.expander('Hypothèses et paramètres du maillage',expanded=not bool(state.get('mesh24result'))):
+        wet=st.checkbox('Calculer et afficher la surface d’eau',value=True,key='v24wet')
+        cfg=state.get('config17saved');cfg=cfg[1] if cfg and cfg[0]==reach_geometry_id(tr) else {}
+        downstream=float(cfg.get('stage',max(min(tr['sections'][-1][w].z) for w in ('avant','apres'))+2.))
+        stage=st.number_input('Cote d’eau aval commune (m)',value=downstream,format='%.3f',key='v24stage'+str(rev)) if wet else None
+        resolution=st.slider('Pas longitudinaux de visualisation (environ)',20,240,80,step=20,key='v24resolution')
+        st.caption('Débit amont du projet : '+str(p['Q'])+' m³/s. Les réglages V17 compatibles sont repris ; la cote aval commune ci-dessus les remplace. La résolution du maillage ne raffine pas le calcul hydraulique.')
+    sig=mesh24_signature(tr,geo,design,p['Q'],stage,cfg,resolution)
+    if st.button('Construire les deux maillages',key='v24compute',type='primary'):
+        state.pop('mesh24result',None);state.pop('mesh24download',None)
+        try:
+            with st.spinner('Interpolation et contrôle du corridor…'):state['mesh24result']=(sig,build24(tr,geo,design,p['Q'],stage,cfg,resolution))
+        except (ValueError,TypeError,KeyError,RuntimeError) as e:st.error(str(e));st.info('Si le corridor se replie, adoucir les virages dans Reméandrage ou vérifier la largeur des profils. Si l’hydraulique échoue, essayer le terrain seul.')
+    result=state.get('mesh24result')
+    if result and result[0]==sig:
+        meshes,hyd=result[1];c=st.columns([2,1,1]);mode=c[0].radio('Vue',['Comparaison','Avant restauration','Après restauration'],horizontal=True,key='v24view');ex=c[1].slider('Exagération verticale ×',1,15,6,key='v24ex');sections=c[2].checkbox('Profils visibles',value=True,key='v24sections');water=c[2].checkbox('Eau visible',value=wet,key='v24showwater',disabled=not wet)
+        fig=figures24(meshes,ex,sections,water and wet,mode);chart21(st,fig,width='stretch',key='v24figure')
+        st.caption('Rotation, zoom et survol des cotes. Les échelles sont identiques ; les caméras restent indépendantes. Exagération verticale : ×'+str(ex)+'.')
+        st.dataframe(pd.DataFrame([{'Scénario':label,'Longueur (m)':m['length'],'Emprise du corridor (m²)':m['area'],'Triangles terrain':len(m['faces']),'Triangles eau':len(m['waterfaces'])} for label,m in zip(('Avant','Après'),meshes)]),hide_index=True,width='stretch')
+        if hyd is not None:
+            with st.expander('Résultats hydrauliques utilisés'):st.dataframe(hyd,hide_index=True,width='stretch')
+        with st.expander('Exporter la visualisation et le maillage'):
+            export_sig=(sig,mode,ex,sections,water)
+            if st.button('Préparer les fichiers 3D',key='v24prepareexport'):
+                with st.spinner('Préparation des fichiers…'):
+                    state['mesh24download']=(export_sig,fig.to_html(full_html=True,include_plotlyjs=True).encode(),mesh24_export(meshes,hyd,geo,design,p['Q'],stage,cfg,resolution))
+            dl=state.get('mesh24download')
+            if dl and dl[0]==export_sig:
+                st.download_button('Vue 3D interactive autonome (HTML)',dl[1],'fluviorestore_vue_3d.html','text/html',key='v24html',on_click='ignore');st.download_button('Maillages et métadonnées (ZIP)',dl[2],'fluviorestore_maillages_3d.zip','application/zip',key='v24zip',on_click='ignore')
+    elif result:st.info('Le projet ou les paramètres ont changé. Reconstruire les maillages.')
+    st.warning(LIMITS24)
+    st.button('Retour au reméandrage',key='v24return',on_click=go_to,args=('Reméandrage V23',))
 
 
 if __name__=='__main__':

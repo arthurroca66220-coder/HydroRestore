@@ -1,4 +1,4 @@
-"""FluvioRestore V23 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V24 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '23.0'
+VERSION = '24.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -3891,3 +3891,166 @@ def v23_tests():
 
 
 def all_tests23():return pd.concat([all_tests22(),v23_tests()],ignore_index=True)
+
+# --- V24 : corridor 3D interpolé, sans extrapolation hors profils ---
+LIMITS24 = ('Maillage de conception interpolé entre profils en travers, positionnés transversalement à l’axe (raccords en biseau aux virages) '
+            'aux PK relatifs V23. Les azimuts et décalages mesurés ne sont pas reproduits. Aucun MNT, '
+            'aucune bathymétrie nouvelle, aucun calcul 2D. Les raccords en biseau étirent localement les profils en plan. Les profils restaurés sont hypothétiques ; '
+            'la surface d’eau est une intersection géométrique de la cote 1D interpolée et du maillage, '
+            'sans contrôle de connectivité latérale. Ce n’est pas une carte d’inondation.')
+
+
+def geometry24_inputs(tr,geo,design=None):
+    if not tr.get('aligned') or not str(tr.get('reference','')).strip():
+        raise ValueError('Confirmer le référentiel vertical commun des profils dans Tronçon fluvial.')
+    geo=gis_validate(geo,tr['sections'])
+    # Même axe possible : comparaison des modifications transversales seules.
+    record=design or dict(base=geo['axis'],axis=geo['axis'],name='Même axe')
+    m=design23_metrics(geo,record,tr['sections'])
+    return geo,design23_validate(geo,record),m
+
+
+def _clip24(v,d):
+    """Clip un triangle dans la demi-surface profondeur >= 0. v inclut la cote eau."""
+    out=[]
+    for i in range(3):
+        a,b=v[i-1],v[i];da,db=d[i-1],d[i]
+        if (da>0)!=(db>0):out.append(a+(b-a)*da/(da-db))
+        if db>0:out.append(b)
+    return np.asarray(out)
+
+
+def corridor24(axis, sections, which, positions, fwd, stage=None, resolution=100):
+    """Loft par bandes. x des profils croît de rive gauche vers rive droite, u normalisé par profil."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    ss=validate_troncon(sections); resolution=int(resolution)
+    if which not in ('avant','apres') or not 20<=resolution<=240:raise ValueError('Résolution : 20 à 240 pas longitudinaux.')
+    a=np.asarray(axis23_checked(axis));xy=np.column_stack(fwd.transform(*a.T));d=np.linalg.norm(np.diff(xy,axis=0),axis=1);cum=np.r_[0.,np.cumsum(d)];L=cum[-1]
+    if len(a)>600:raise ValueError('Axe trop détaillé pour la 3D : simplifier à 600 sommets au maximum.')
+    pk=np.array([s['pk_m'] for s in ss]);station=(pk-pk[0])/(pk[-1]-pk[0])*L
+    pos={r['section']:float(r['x_ref_m']) for r in positions}
+    if stage is not None:
+        h=np.array([stage[s['section']] for s in ss],float)
+        if not np.isfinite(h).all():raise ValueError('Toutes les cotes d’eau doivent être résolues.')
+    def center(k):return np.array([np.interp(k,cum,xy[:,j]) for j in (0,1)])
+    # Raccords en biseau (miter) : les berges restent parallèles aux segments
+    # plutôt que de faire tourner brutalement un profil à un sommet.
+    directions=np.diff(xy,axis=0)/d[:,None]; normals=np.column_stack([directions[:,1],-directions[:,0]])
+    miter=np.vstack([normals[0],(normals[:-1]+normals[1:])/(1+np.sum(normals[:-1]*normals[1:],axis=1))[:,None],normals[-1]])
+    if not np.isfinite(miter).all() or np.linalg.norm(miter,axis=1).max()>4:raise ValueError('Virage trop fermé pour le raccord géométrique du corridor.')
+    def normal(k):return np.array([np.interp(k,cum,miter[:,j]) for j in (0,1)])
+    vertices=[];faces=[];water=[];waterfaces=[];lines=[];footprints=[];edge_lines=[]
+    for i in range(len(ss)-1):
+        s0,s1=ss[i],ss[i+1]; p0,p1=s0[which],s1[which]
+        x0,x1=np.asarray(p0.x),np.asarray(p1.x);z0,z1=np.asarray(p0.z),np.asarray(p1.z)
+        # Tous les sommets des profils sources sont conservés, même si leurs abscisses diffèrent.
+        u0=(x0-x0[0])/(x0[-1]-x0[0]);u1=(x1-x1[0])/(x1[-1]-x1[0]);u=np.unique(np.r_[u0,u1,np.linspace(0,1,25)]);u=u[np.r_[True,np.diff(u)>1e-10]];u[-1]=1.
+        xx0=np.interp(u,u0,x0)-pos[s0['section']];xx1=np.interp(u,u1,x1)-pos[s1['section']]
+        zz0=np.interp(u,u0,z0);zz1=np.interp(u,u1,z1)
+        k0,k1=station[i:i+2];inside=cum[(cum>k0+1e-7)&(cum<k1-1e-7)];nn=max(2,int(np.ceil(resolution*(k1-k0)/L))+1)
+        ks=np.sort(np.r_[np.linspace(k0,k1,nn),inside]);ks=ks[np.r_[True,np.diff(ks)>1e-7]];ks[-1]=k1
+        if len(ks)*len(u)+len(vertices)>60000:raise ValueError('Maillage trop volumineux : réduire les détails de l’axe ou des profils.')
+        rows=[];depths=[]
+        for k in ks:
+            t=(k-k0)/(k1-k0);xx=(1-t)*xx0+t*xx1;zz=(1-t)*zz0+t*zz1;plane=center(k)+xx[:,None]*normal(k);rows.append(np.column_stack([plane,zz]))
+            if stage is not None:depths.append((1-t)*h[i]+t*h[i+1]-zz)
+        rows=np.asarray(rows);nu=len(u);start=len(vertices);vertices.extend(rows.reshape(-1,3).tolist())
+        # Vérifie les bandes en plan : pas de quadrilatère replié ni de recouvrement global.
+        for j in range(len(ks)-1):
+            quad=np.array([rows[j,0,:2],rows[j+1,0,:2],rows[j+1,-1,:2],rows[j,-1,:2]])
+            poly=Polygon(quad)
+            if not poly.is_valid or poly.area<1e-9:raise ValueError('Maillage replié dans un virage : réduire la largeur ou adoucir le tracé.')
+            # Le repère amont-aval / gauche-droite doit garder son orientation.
+            v=rows[j+1,:,:2]-rows[j,:,:2];w=rows[j,1:,:2]-rows[j,:-1,:2];w2=rows[j+1,1:,:2]-rows[j+1,:-1,:2]
+            cross=lambda a,b:a[:,0]*b[:,1]-a[:,1]*b[:,0]
+            if np.any(cross(v[:-1],w)>=-1e-10) or np.any(cross(v[1:],w2)>=-1e-10):raise ValueError('Maillage inversé : profil trop large ou courbure trop forte.')
+            footprints.append(poly)
+            for k in range(nu-1):
+                ids=[(j,k),(j+1,k),(j+1,k+1),(j,k+1)]
+                for tri in ((0,1,2),(0,2,3)):
+                    idx=[ids[t] for t in tri];faces.append([start+jj*nu+kk for jj,kk in idx])
+                    if stage is not None:
+                        pts=np.array([rows[jj,kk] for jj,kk in idx]);dep=np.array([depths[jj][kk] for jj,kk in idx]);pts[:,2]+=dep
+                        clipped=_clip24(pts,dep)
+                        if len(clipped)>=3:
+                            n=len(water)
+                            if n+len(clipped)>240000:raise ValueError('Surface d’eau trop détaillée : réduire la résolution.')
+                            water.extend(clipped.tolist());waterfaces.extend([[n,n+k2,n+k2+1] for k2 in range(1,len(clipped)-1)])
+        lines.append((s0['section'],rows[0]));edge_lines.append(rows[:,[0,-1],:]);
+        if i==len(ss)-2:lines.append((s1['section'],rows[-1]))
+    total=sum(v.area for v in footprints);union=unary_union(footprints)
+    if total-union.area>max(1e-5,total*1e-6):raise ValueError('Le corridor se recouvre en plan : revoir le tracé ou les largeurs.')
+    return dict(vertices=np.asarray(vertices,float),faces=np.asarray(faces,int),water=np.asarray(water,float).reshape(-1,3),waterfaces=np.asarray(waterfaces,int).reshape(-1,3),lines=lines,edges=edge_lines,area=float(union.area),length=float(pk[-1]-pk[0]))
+
+
+def build24(tr,geo,design=None,Q=None,stage=None,settings=None,resolution=100):
+    geo,r,m=geometry24_inputs(tr,geo,design);_,_,fwd,_=gis_projection(geo['axis']);hyd=None
+    if stage is not None:
+        if Q is None:raise ValueError('Débit nécessaire pour les surfaces d’eau.')
+        hyd=design23_hydraulic(tr,m,Q,stage,settings)
+        if not hyd['État'].eq('OK').all():raise ValueError('Certaines sections hydrauliques ne sont pas résolues. Modifier la condition aval ou afficher le terrain seul.')
+    meshes=[]
+    for key,label,axis in [('avant','Avant',r['base']),('apres','Après',r['axis'])]:
+        levels=None if hyd is None else hyd[hyd['Scénario']==label].set_index('Section')['Cote eau (m)'].to_dict()
+        meshes.append(corridor24(axis,m['before' if key=='avant' else 'after'],key,geo['positions'],fwd,levels,resolution))
+    return meshes,hyd
+
+
+def figures24(meshes,exaggeration=1.,show_sections=True,show_water=True,mode='Comparaison'):
+    from plotly.subplots import make_subplots
+    ex=float(exaggeration)
+    if not 1<=ex<=15:raise ValueError('Exagération verticale : 1 à 15.')
+    points=np.vstack([m['vertices'] for m in meshes]+[m['water'] for m in meshes if len(m['water'])]);lo=points.min(axis=0);hi=points.max(axis=0);span=np.maximum(hi-lo,.1);pad=span*.04
+    fig=make_subplots(rows=1,cols=2 if mode=='Comparaison' else 1,specs=[[{'type':'scene'}]*(2 if mode=='Comparaison' else 1)],subplot_titles=['Avant restauration','Après restauration'] if mode=='Comparaison' else [mode])
+    inds=[0,1] if mode=='Comparaison' else [0 if mode=='Avant restauration' else 1]
+    for col,ind in enumerate(inds,1):
+        m=meshes[ind];v=m['vertices'];f=m['faces'];color='#087BA5' if ind==0 else '#648D3D'
+        fig.add_trace(go.Mesh3d(x=v[:,0],y=v[:,1],z=v[:,2],i=f[:,0],j=f[:,1],k=f[:,2],intensity=v[:,2],cmin=lo[2],cmax=max(hi[2],lo[2]+.01),colorscale=[[0,'#aa8e66'],[.45,'#d7c6a0'],[1,'#78985e']],showscale=col==1,colorbar=dict(title='Cote (m)',x=1.02),name='Terrain interpolé',hovertemplate='X %{x:.1f} m<br>Y %{y:.1f} m<br>Z %{z:.2f} m<extra></extra>',lighting=dict(ambient=.75,diffuse=.75)),row=1,col=col)
+        if show_water and len(m['waterfaces']):
+            v=m['water'];f=m['waterfaces'];fig.add_trace(go.Mesh3d(x=v[:,0],y=v[:,1],z=v[:,2],i=f[:,0],j=f[:,1],k=f[:,2],color='#1689bd',opacity=.67,name='Surface d’eau géométrique',showlegend=col==1,hovertemplate='Cote eau %{z:.2f} m<extra></extra>'),row=1,col=col)
+        if show_sections:
+            x=[];y=[];z=[];labels=[]
+            for n,line in m['lines']:
+                x.extend(line[:,0]);x.append(None);y.extend(line[:,1]);y.append(None);z.extend(line[:,2]);z.append(None);labels.extend([n]*len(line)+[None])
+            fig.add_trace(go.Scatter3d(x=x,y=y,z=z,text=labels,mode='lines',line=dict(color=color,width=5),name='Profils sources repositionnés',showlegend=col==1,hovertemplate='%{text}<br>Z %{z:.2f} m<extra></extra>'),row=1,col=col)
+        aspect=span.copy();aspect[2]*=ex;aspect/=max(aspect)
+        scene=dict(xaxis=dict(title='X local (m)',range=[lo[0]-pad[0],hi[0]+pad[0]]),yaxis=dict(title='Y local (m)',range=[lo[1]-pad[1],hi[1]+pad[1]]),zaxis=dict(title='Z (m)',range=[lo[2]-pad[2],hi[2]+pad[2]]),aspectmode='manual',aspectratio=dict(x=aspect[0],y=aspect[1],z=aspect[2]),camera=dict(eye=dict(x=1.45,y=1.45,z=1.15)))
+        fig.update_layout(**{('scene' if col==1 else 'scene'+str(col)):scene})
+    fig.update_layout(height=660,margin=dict(l=0,r=70,t=80,b=35),legend=dict(orientation='h',y=-.04),uirevision='corridor24',title=dict(text=f'Corridor interpolé · Exagération verticale ×{ex:g}',x=.5,font=dict(size=17)));return fig
+
+
+def v24_tests():
+    checks=[]
+    def ck(n,v):checks.append({'Test':'V24 : '+n,'Réussi':bool(v)})
+    p,st=territory22_example();tr=st['troncon11'];geo=st['gis15'];r=dict(base=geo['axis'],axis=design23_generate(geo['axis'],20,2),name='Test')
+    meshes,h=build24(tr,geo,r,20,101.7,resolution=40)
+    ck('dix états hydrauliques',len(h)==10 and h['État'].eq('OK').all());ck('deux maillages',len(meshes)==2 and all(len(m['faces'])>0 for m in meshes));ck('eau présente',all(len(m['waterfaces'])>0 for m in meshes));ck('indices valides',all(m['faces'].max()<len(m['vertices']) and m['waterfaces'].max()<len(m['water']) for m in meshes));ck('longueurs distinctes',not np.isclose(meshes[1]['length'],meshes[0]['length']));ck('altitudes des profils conservées',all(np.isclose(line[:,2].min(),min(s[w].z)) for m,w in zip(meshes,('avant','apres')) for (_,line),s in zip(m['lines'],tr['sections'])));ck('aires planimétriques positives',all(m['area']>0 for m in meshes));ck('figure sérialisable',len(figures24(meshes,4).to_json())>100);ck('terrain seul',all(len(m['water'])==0 for m in build24(tr,geo,r,resolution=20)[0]));ck('axe inchangé possible',np.isclose(*[m['length'] for m in build24(tr,geo,resolution=20)[0]]));
+    try:build24(dict(tr,aligned=False),geo,r);ck('repère obligatoire',False)
+    except ValueError:ck('repère obligatoire',True)
+    v=np.array([[0,0,1],[1,0,1],[0,1,1]],float);clip=_clip24(v,np.array([1.,-1.,-1.]));ck('intersection eau exacte',len(clip)==3 and np.isclose(clip[:,0].max(),.5) and np.isclose(clip[:,1].max(),.5));ck('triangle sec absent',len(_clip24(v,np.array([-1.,-1.,-1.])))==0)
+    try:build24(tr,geo,dict(base=geo['axis'],axis=design23_generate(geo['axis'],30,2),name='trop fermé'),resolution=40);ck('corridor replié refusé',False)
+    except ValueError:ck('corridor replié refusé',True)
+    return pd.DataFrame(checks)
+
+
+def all_tests24():return pd.concat([all_tests23(),v24_tests()],ignore_index=True)
+
+
+def mesh24_signature(tr,geo,design,Q,stage,settings,resolution):
+    return hashlib.sha256(json.dumps([reach_geometry_id(tr),bool(tr.get('aligned')),tr.get('reference'),geo,design,float(Q),stage,settings,int(resolution)],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def mesh24_export(meshes,hyd,geo,design,Q,stage,settings,resolution):
+    """Export des sommets et faces (indices 0-based), coordonnées métriques du repère local."""
+    _,_,fwd,_=gis_projection(geo['axis']);buf=io.BytesIO()
+    with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+        meta=dict(version=VERSION,projection_wkt=fwd.target_crs.to_wkt(),origin='Projection azimutale équidistante centrée sur l’axe initial',index_faces=0,Q_amont_m3s=Q,cote_aval_m=stage,reglages=settings,resolution=resolution,source_axe=geo.get('source'),axe_fictif=geo.get('fictif'),limites=LIMITS24)
+        z.writestr('metadata.json',json.dumps(meta,ensure_ascii=False,indent=2,allow_nan=False));z.writestr('LIRE.txt',LIMITS24+'\nIndices des faces à partir de zéro, unités m. Les deux maillages ne représentent pas le terrain hors du corridor.')
+        if design:z.writestr('axes.geojson',design23_geojson(geo,design))
+        for label,m in zip(('avant','apres'),meshes):
+            for k,f,s in [('vertices','faces','terrain'),('water','waterfaces','eau')]:
+                if len(m[k]):
+                    z.writestr(f'{label}/{s}_sommets.csv',pd.DataFrame(m[k],columns=['x_m','y_m','z_m']).to_csv(index=False));z.writestr(f'{label}/{s}_triangles.csv',pd.DataFrame(m[f],columns=['i','j','k']).to_csv(index=False))
+        if hyd is not None:z.writestr('hydraulique.csv',hyd.to_csv(index=False))
+    return buf.getvalue()
