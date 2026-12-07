@@ -625,7 +625,9 @@ import io
 import json
 from datetime import date
 
-VERSION = '9.0'
+VERSION = '10.0'
+from functools import lru_cache
+import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
 LIMITS = ('Modèle 1D permanent et uniforme, sans validation terrain intégrée. Pas de remous, de propagation de crue, '
           'de transport solide calculé ni de diagnostic biologique. Les profils de démonstration sont fictifs. '
@@ -669,29 +671,96 @@ def active_segments(s,h):
     return connected
 
 
-def reach_parts(s,h):
+@lru_cache(maxsize=256)
+def panel_indices(s):
+    """Split elevated horizontal benches internal to each roughness zone.
+    No fictitious vertical interfaces count toward wetted perimeter.
+    """
+    x=np.asarray(s.x); z=np.asarray(s.z); m=(x[:-1]+x[1:])/2
+    zones=[np.flatnonzero(m<s.left),np.flatnonzero((m>=s.left)&(m<=s.right)),np.flatnonzero(m>s.right)]
+    out=[]
+    for idx,n in zip(zones,(s.nf,s.n,s.nright)):
+        if not len(idx):out.append([]);continue
+        lo,hi=int(idx[0]),int(idx[-1])+1; cuts={lo,hi}; floor=min(z[lo:hi+1])
+        flat=(np.abs(np.diff(z))<=1e-10)&(z[:-1]>floor+1e-9)
+        for i in range(lo,hi):
+            if flat[i]:
+                if i==lo or not flat[i-1]: cuts.add(i)
+                if i==hi-1 or not flat[i+1]: cuts.add(i+1)
+        c=sorted(cuts);out.append([(i,j,n) for i,j in zip(c,c[1:])])
+    return out
+
+
+def segment_geometry(s,h):
     x=np.asarray(s.x); z=np.asarray(s.z); dx=np.diff(x); dz=np.diff(z)
     d1=h-z[:-1]; d2=h-z[1:]; lo=np.minimum(d1,d2); hi=np.maximum(d1,d2)
     f=np.ones_like(dx); partial=(lo<0)&(hi>0); f[hi<=0]=0; f[partial]=hi[partial]/(hi[partial]-lo[partial]); f[~active_segments(s,h)]=0
-    area=dx*f*(np.maximum(d1,0)+np.maximum(d2,0))/2; perim=np.hypot(dx,dz)*f; width=dx*f
-    m=(x[:-1]+x[1:])/2
-    return [(float(area[k].sum()),float(perim[k].sum()),float(width[k].sum()),n) for k,n in [(m<s.left,s.nf),((m>=s.left)&(m<=s.right),s.n),(m>s.right,s.nright)]]
+    return dx*f*(np.maximum(d1,0)+np.maximum(d2,0))/2,np.hypot(dx,dz)*f,dx*f
+
+
+def panel_parts(s,h):
+    A,P,T=segment_geometry(s,h)
+    return [[(float(A[i:j].sum()),float(P[i:j].sum()),float(T[i:j].sum()),n) for i,j,n in group] for group in panel_indices(s)]
+
+
+def reach_parts(s,h):
+    return [(sum(v[0] for v in group),sum(v[1] for v in group),sum(v[2] for v in group),n) for group,n in zip(panel_parts(s,h),(s.nf,s.n,s.nright))]
+
+
+def reach_zone_flows(s,h):
+    return [np.sqrt(s.I)*sum(a*(a/p)**(2/3)/n for a,p,w,n in group if a>0 and p>0) for group in panel_parts(s,h)]
 
 
 def reach_flow(s,h):
-    return np.sqrt(s.I)*sum(a*(a/p)**(2/3)/n for a,p,w,n in reach_parts(s,h) if a>0 and p>0)
+    return sum(reach_zone_flows(s,h))
+
+
+@lru_cache(maxsize=64)
+def stage_brackets(s):
+    # Sample each continuous interval independently. Do not bracket across
+    # a connectivity jump or a horizontal segment newly wetted.
+    low,high,_,_=topo_levels(s)
+    levels=np.unique(np.r_[low,np.asarray(s.z)[(np.asarray(s.z)>low)&(np.asarray(s.z)<high)],high])
+    exact=[(float(h),reach_flow(s,float(h))) for h in levels]
+    segments=[]
+    for l,r in zip(levels,levels[1:]):
+        if r<=l:continue
+        x=np.linspace(np.nextafter(l,r),np.nextafter(r,l),9)
+        y=np.array([reach_flow(s,float(h)) for h in x]);segments.extend((float(x1),float(x2),float(q1),float(q2)) for x1,x2,q1,q2 in zip(x,x[1:],y,y[1:]))
+    return np.asarray(exact),np.asarray(segments).reshape(-1,4)
+
+
+def normal_stage(s,Q):
+    exact,segments=stage_brackets(s); roots=[]
+    close=np.abs(exact[:,1]-Q)<=max(1e-9,1e-10*Q)
+    roots.extend(exact[close,0].tolist())
+    if len(segments):
+        l,r,ql,qr=segments.T
+        candidates=np.flatnonzero((np.minimum(ql,qr)<=Q)&(np.maximum(ql,qr)>=Q))
+        for i in candidates:
+            if l[i]>=r[i]:continue
+            try:
+                h=brentq(lambda h:reach_flow(s,h)-Q,l[i],r[i],xtol=1e-12)
+                if np.isclose(reach_flow(s,h),Q,rtol=1e-7,atol=1e-8):roots.append(h)
+            except ValueError:pass
+    unique=[]
+    for h in sorted(roots):
+        if not unique or abs(h-unique[-1])>1e-7:unique.append(h)
+    if not unique:raise ValueError('Aucune hauteur normale résolue : vérifier les transitions ou la capacité du profil.')
+    if len(unique)>1:raise ValueError('Plusieurs hauteurs normales détectées : régime ambigu, résultat non fourni.')
+    return unique[0]
 
 
 def reach_result(s,Q,d50,tc):
     low,high,bl,br=topo_levels(s); cap=reach_flow(s,high)
     if not 0<Q<cap: raise ValueError(f'Débit hors domaine (limite topographique : {cap:.2f} m³/s).')
-    h=brentq(lambda h:reach_flow(s,h)-Q,low,high,xtol=1e-10)
+    h=normal_stage(s,float(Q))
     qr=reach_flow(s,h)
     if not np.isclose(qr,Q,rtol=1e-6,atol=1e-7): raise ValueError('Transition de connectivité non résolue : aucun résultat fourni.')
     p=reach_parts(s,h); A=sum(t[0] for t in p); P=sum(t[1] for t in p); T=sum(t[2] for t in p)
     if min(A,P,T)<=0: raise ValueError('Section active nulle.')
     a,pm,_,_=p[1]; tau=RHO*G*s.I*a/pm if pm else 0.
-    qi=[np.sqrt(s.I)*a*(a/pe)**(2/3)/n if pe>0 else 0. for a,pe,w,n in p]
+    qi=reach_zone_flows(s,h)
     total_area=profile_geometry(s.x,s.z,h)[0]
     return {'Cote eau (m)':h,'Hauteur max (m)':h-low,'Vitesse moyenne (m/s)':Q/A,'Section active (m²)':A,'Largeur active (m)':T,'Rayon hydraulique (m)':A/P,'Froude global indicatif':Q/A/np.sqrt(G*A/T),'Contrainte mineure (Pa)':tau,'Shields / seuil':tau/(1650*G*d50/1000*tc),'Puissance spécifique (W/m²)':RHO*G*Q*s.I/T,'Débit majeur gauche (%)':100*qi[0]/Q,'Débit majeur droit (%)':100*qi[2]/Q,'Débit majeur total (%)':100*(qi[0]+qi[2])/Q,'Surface potentielle isolée (m²)':max(0,total_area-A),'Sollicitation gauche':float(qi[0]>1e-9),'Sollicitation droite':float(qi[2]>1e-9),'Seuil cote berge gauche (m³/s)':reach_flow(s,bl),'Seuil cote berge droite (m³/s)':reach_flow(s,br),'Résidu débit (m³/s)':abs(qr-Q)}
 
@@ -763,6 +832,45 @@ def read_project(raw):
     return out
 
 
+def profile_from_dict(d):
+    return make_profile(**{k:d[k] for k in ('x','z','left','right','n','nf','nright','I','source','connected')})
+
+
+def variant_base(p):
+    return hashlib.sha256(json.dumps(asdict(p['avant']),sort_keys=True).encode()).hexdigest()
+
+
+def workspace_bytes(p,state):
+    raw=state.get('rawhyd10'); ed=state.get('editor7'); variants=state.get('variants9',{}) if state.get('variantsbase9')==variant_base(p) else {}
+    archive={'schema':2,'version':VERSION,'project':json.loads(project_bytes(p)),'variantes':{k:asdict(v) for k,v in variants.items()},'metadata':state.get('metadata10',{})}
+    if raw is not None:
+        d,source,start,end=raw
+        archive['hydrologie']={'source':source,'debut':str(start),'fin':str(end),'observations':json.loads(d[['date','Q']].to_json(orient='records',date_format='iso'))}
+    if ed and ed.get('signature')==(p['avant'],p['apres']):
+        archive['atelier']={'base':asdict(ed['base']),'draft':asdict(ed['draft']),'steps':[[asdict(pr),str(label)] for pr,label in ed['steps']]}
+    return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
+
+
+def read_workspace(raw):
+    if len(raw)>12_000_000:raise ValueError('Projet trop volumineux (12 Mo max).')
+    data=json.loads(raw)
+    if data.get('schema')==1:return read_project(raw),{}
+    if data.get('schema')!=2:raise ValueError('Schéma de projet non reconnu.')
+    p=read_project(json.dumps(data['project']).encode()); state={}; variants=data.get('variantes',{})
+    if len(variants)>8:raise ValueError('8 variantes maximum.')
+    state['variants9']={str(k)[:60]:profile_from_dict(v) for k,v in variants.items() if k not in ('Avant','Après')};state['variantsbase9']=variant_base(p)
+    meta=data.get('metadata',{});state['metadata10']={str(k)[:50]:str(v)[:1000] for k,v in meta.items()}
+    if 'hydrologie' in data:
+        h=data['hydrologie'];d=clean_daily(pd.DataFrame(h['observations']));start,end=study_bounds(d,h['debut'],h['fin'])
+        if len(d)>3653 or not d.date.between(start,end).all():raise ValueError('Chronique hors période ou trop longue.')
+        state['rawhyd10']=(d,str(h['source'])[:200],start.date(),end.date())
+    if 'atelier' in data:
+        ed=data['atelier'];steps=ed['steps']
+        if len(steps)>30:raise ValueError('30 interventions maximum.')
+        state['editor7']={'signature':(p['avant'],p['apres']),'base':profile_from_dict(ed['base']),'draft':profile_from_dict(ed['draft']),'steps':[(profile_from_dict(pr),str(label)[:500]) for pr,label in steps],'serial':0}
+    return p,state
+
+
 def common_daily(d,a,b,d50,tc):
     d=clean_daily(d); out=d.copy(); maps={}
     for s,name in [(a,'Avant'),(b,'Après')]:
@@ -778,10 +886,25 @@ def common_daily(d,a,b,d50,tc):
     return out
 
 
+def study_bounds(d,start=None,end=None):
+    if not len(d):raise ValueError('Chronique vide.')
+    start=pd.Timestamp(start if start is not None else date(int(d.date.min().year),1,1)).normalize()
+    end=pd.Timestamp(end if end is not None else date(int(d.date.max().year),12,31)).normalize()
+    if not 0<=(end-start).days<=3660:raise ValueError('Période d’étude invalide ou supérieure à dix ans.')
+    return start,end
+
+
+def coverage(out,start=None,end=None):
+    start,end=study_bounds(out,start if start is not None else out.attrs.get('start'),end if end is not None else out.attrs.get('end'))
+    obs=out.loc[out.date.between(start,end)]; n=len(obs); common=int(obs.Commun.sum()) if 'Commun' in obs else 0; expected=(end-start).days+1
+    return {'Jours attendus':expected,'Jours observés':n,'Jours manquants':expected-n,'Jours communs':common,'Couverture observations (%)':100*n/expected,'Couverture commune (%)':100*common/n if n else np.nan,'Couverture totale modèle (%)':100*common/expected}
+
+
 def period_stats(out,monthly=False):
-    rows=[]; periods=out.date.dt.to_period('M' if monthly else 'Y')
-    for per,g in out.groupby(periods):
-        common=g[g.Commun]; n=len(common); row={'Période':str(per),'Jours observés':len(g),'Jours communs':n,'Couverture commune (%)':100*n/len(g),'Q moyen observé (m³/s)':g.Q.mean()}
+    start,end=study_bounds(out,out.attrs.get('start'),out.attrs.get('end'));rows=[]; freq='M' if monthly else 'Y'
+    for per in pd.period_range(start,end,freq=freq):
+        lo=max(start,per.start_time);hi=min(end,per.end_time.normalize());g=out[out.date.between(lo,hi)];common=g[g.Commun];n=len(common)
+        row={'Période':str(per),**(coverage(g,lo,hi) if len(g) else {'Jours attendus':(hi-lo).days+1,'Jours observés':0,'Jours manquants':(hi-lo).days+1,'Jours communs':0,'Couverture observations (%)':0.,'Couverture commune (%)':np.nan,'Couverture totale modèle (%)':0.}),'Q moyen observé (m³/s)':g.Q.mean()}
         for name in ['Avant','Après']:
             row[name+' jours modélisés']=int(g[name+' majeur'].count())
             for k in ['majeur','mobilité','gauche','droite']:
@@ -791,6 +914,15 @@ def period_stats(out,monthly=False):
     return pd.DataFrame(rows)
 
 
+def episodes(out,indicator='majeur'):
+    rows=[]
+    for name in ['Avant','Après']:
+        dates=out.loc[out.Commun & out[name+' '+indicator].eq(1),'date'].sort_values()
+        for _,g in dates.groupby(dates.diff().dt.days.ne(1).cumsum()):
+            rows.append({'Scénario':name,'Indicateur':indicator,'Début':g.min(),'Fin':g.max(),'Durée observée (j)':len(g)})
+    return pd.DataFrame(rows,columns=['Scénario','Indicateur','Début','Fin','Durée observée (j)'])
+
+
 def png_profile(a,b):
     from matplotlib.figure import Figure
     f=Figure(figsize=(10,4)); ax=f.subplots()
@@ -798,7 +930,7 @@ def png_profile(a,b):
     ax.set(xlabel='Distance transversale (m)',ylabel='Cote (m)',title='HydroRestore — comparaison des profils'); ax.legend(); ax.grid(alpha=.2); f.tight_layout(); buf=io.BytesIO(); f.savefig(buf,format='png',dpi=180); return buf.getvalue()
 
 
-def report_pdf(p,df,hyd=None,source="",aligned=False):
+def report_pdf(p,df,hyd=None,source="",aligned=False,science=None):
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_pdf import PdfPages
     import textwrap
@@ -820,6 +952,7 @@ def report_pdf(p,df,hyd=None,source="",aligned=False):
         f.text(.09,.18,'\n'.join(textwrap.wrap(LIMITS+' Connectivité latérale locale seulement ; aucune validation terrain indépendante.',100)),fontsize=8,va='top',linespacing=1.5)
         pdf.savefig(f)
         if hyd is not None or aligned: report_extra_pages(pdf,p,hyd,source,aligned)
+        if science: report_science10(pdf,science)
     return buf.getvalue()
 
 
@@ -1310,7 +1443,7 @@ def science9(st,p):
                 except ValueError as e:st.error(str(e))
             saved=st.session_state.get('cal9')
             if saved and saved[0]==key:
-                factor,new,frame,stats,bound=saved[1];st.metric('Facteur de rugosité ajusté',f'{factor:.3f}');st.write(f'Manning : gauche {new.nf:.4f} · mineur {new.n:.4f} · droite {new.nright:.4f}');st.dataframe(stats.round(4),hide_index=True,width='stretch')
+                factor,new,frame,stats,bound=saved[1];st.session_state.calreport10=(sig,sel,bool(demo and not f),factor,stats.copy(),frame.copy(),bound);st.metric('Facteur de rugosité ajusté',f'{factor:.3f}');st.write(f'Manning : gauche {new.nf:.4f} · mineur {new.n:.4f} · droite {new.nright:.4f}');st.dataframe(stats.round(4),hide_index=True,width='stretch')
                 if bound:st.warning('Optimum en bordure de plage : vérifier les hypothèses.')
                 fig=go.Figure()
                 for m in ['cote','Initial','Ajusté']:fig.add_scatter(x=frame.Q,y=frame[m],name=m,mode='markers' if m=='cote' else 'lines+markers')
@@ -1327,7 +1460,7 @@ def science9(st,p):
             with st.spinner('Calcul des tirages…'):st.session_state.mc9=(key,monte_carlo(p,n,rough/100,slope/100,grain/100,seed))
         saved=st.session_state.get('mc9')
         if saved and saved[0]==key:
-            out=saved[1];c=out[out.Commun];st.metric('Tirages communs valides',f'{len(c)}/{n}')
+            out=saved[1];c=out[out.Commun];st.session_state.mcreport10=(sig,key[1:],out.copy());st.metric('Tirages communs valides',f'{len(c)}/{n}')
             if len(c):
                 metric=st.selectbox('Indicateur',V9_METRICS,key='mcmetric9');fig=go.Figure()
                 for label in ['Avant','Après']:fig.add_box(y=c[label+' | '+metric],name=label,boxpoints=False,marker_color=COLORS[label])
@@ -1351,7 +1484,7 @@ def science9(st,p):
         if variants:
             name=st.selectbox('Variante à sauvegarder en projet JSON',list(variants));st.download_button('Sauvegarder cette variante',project_bytes({**p,'apres':variants[name]}),'variante_hydrorestore.json','application/json')
         st.caption('Profondeur hydraulique = section active / largeur active ; le rapport largeur/profondeur est un indicateur géométrique dépendant du débit, non un indice de qualité écologique.')
-        st.caption('8 variantes maximum en mémoire de session ; sauvegarder chaque variante en JSON pour la conserver. Changer le profil Avant réinitialise les variantes.')
+        st.caption('8 variantes maximum ; elles sont incluses dans la sauvegarde complète du projet. Changer le profil Avant réinitialise les variantes.')
 
 def v9_tests():
     rows=[]
@@ -1381,11 +1514,75 @@ def report_extra_pages(pdf,p,hyd=None,source='',aligned=False):
             f.text(.09,.35,'\n'.join(textwrap.wrap('Repères x et z communs confirmés par l’utilisateur. Surfaces géométriques intégrées sur l’emprise commune, sans extrapolation. Il ne s’agit pas d’une cubature de chantier.',95)),fontsize=10,va='top',linespacing=1.5);pdf.savefig(f)
     if hyd is not None and len(hyd):
         stats=period_stats(hyd);f=Figure(figsize=(8.27,11.69));f.text(.09,.94,'Hydrologie | Domaine commun',fontsize=19,weight='bold',color='#123c43')
-        f.text(.09,.90,'\n'.join(textwrap.wrap(str(source)[:150],95)),fontsize=9,va='top');f.text(.09,.85,f"{hyd.date.min():%d/%m/%Y} – {hyd.date.max():%d/%m/%Y}  |  {int(hyd.Commun.sum())}/{len(hyd)} jours communs",fontsize=10)
+        f.text(.09,.90,'\n'.join(textwrap.wrap(str(source)[:150],95)),fontsize=9,va='top');cv=coverage(hyd);lo,hi=study_bounds(hyd,hyd.attrs.get('start'),hyd.attrs.get('end'));f.text(.09,.85,f"{lo:%d/%m/%Y} – {hi:%d/%m/%Y} | Observés : {cv['Jours observés']}/{cv['Jours attendus']} ({cv['Couverture observations (%)']:.1f} %)",fontsize=10);f.text(.09,.82,f"Communs : {cv['Jours communs']}/{cv['Jours observés']} ({cv['Couverture commune (%)']:.1f} % des observés)",fontsize=10)
         ax=f.add_axes([.13,.53,.76,.25]);xx=np.arange(len(stats));ax.bar(xx-.19,stats['Avant majeur (%)'],.38,label='Avant',color=COLORS['Avant']);ax.bar(xx+.19,stats['Après majeur (%)'],.38,label='Après',color=COLORS['Après']);ax.set_xticks(xx,stats.Période,rotation=35 if len(stats)>7 else 0);ax.set_ylabel('Sollicitation du lit majeur (%)');ax.set_ylim(0,100);ax.legend(fontsize=8);ax.grid(axis='y',alpha=.2)
         ax2=f.add_axes([.09,.20,.82,.22]);ax2.axis('off');keys=['Période','Jours observés','Jours communs','Avant majeur (%)','Après majeur (%)','Avant mobilité (%)','Après mobilité (%)'];data=stats[keys].copy();t=ax2.table(cellText=[[str(v) if i==0 else (f'{v:.0f}' if i<3 else f'{v:.1f}') for i,v in enumerate(row)] for row in data.itertuples(index=False,name=None)],colLabels=['Année','Obs. (j)','Comm. (j)','Maj. av. %','Maj. ap. %','Mob. av. %','Mob. ap. %'],cellLoc='center',bbox=[0,0,1,1]);t.auto_set_font_size(False);t.set_fontsize(7.5)
         for (i,j),cell in t.get_celld().items():cell.set_edgecolor('#dbe3e5');cell.set_facecolor('#dce9e9' if i==0 else '#f5f8f8' if i%2 else 'white')
         f.text(.09,.14,'\n'.join(textwrap.wrap('Fréquences conditionnées aux jours communs modélisables. Les moyennes journalières masquent les pointes. Les seuils de mobilité et de sollicitation sont théoriques, sans validation terrain.',105)),fontsize=9,va='top',linespacing=1.4);pdf.savefig(f)
+
+
+def current_science(p,state):
+    sig=scientific_signature(p); out={}
+    for key,label in [('calreport10','cal'),('mcreport10','mc')]:
+        saved=state.get(key)
+        if saved and saved[0]==sig:out[label]=saved[1:]
+    return out
+
+
+def report_science10(pdf,science):
+    from matplotlib.figure import Figure
+    if 'cal' in science:
+        sel,demo,factor,stats,frame,bound=science['cal'];f=Figure(figsize=(8.27,11.69));f.text(.09,.94,'Calage et contrôle hydraulique',fontsize=18,weight='bold',color='#123c43');f.text(.09,.89,f'Profil : {sel} | Facteur : {factor:.3f} | '+('Démonstration fictive' if demo else 'Mesures importées, origine non vérifiée'),fontsize=10);f.text(.09,.86,'Optimum en bordure de plage.' if bound else 'Contrôle sur débits distincts, non validation terrain indépendante.',fontsize=9)
+        ax=f.add_axes([.13,.48,.76,.32]);ax.scatter(frame.Q,frame.cote,label='Observé',s=13);ax.plot(frame.Q,frame.Initial,label='Initial');ax.plot(frame.Q,frame.Ajusté,label='Ajusté');ax.set(xlabel='Débit (m³/s)',ylabel='Cote (m)');ax.legend();ax.grid(alpha=.2)
+        ax=f.add_axes([.09,.22,.82,.16]);ax.axis('off');keys=['Jeu','Modèle','Effectif','Total','Biais (m)','RMSE (m)','MAE (m)'];tbl=ax.table(cellText=[[str(v) if i<2 else f'{v:.3g}' for i,v in enumerate(row)] for row in stats[keys].itertuples(index=False,name=None)],colLabels=keys,loc='center',cellLoc='center');tbl.auto_set_font_size(False);tbl.set_fontsize(8);tbl.scale(1,1.5);pdf.savefig(f)
+    if 'mc' in science:
+        settings,out=science['mc'];rough,slope,grain,n,seed=settings;summary=mc_summary(out);f=Figure(figsize=(8.27,11.69));f.text(.09,.94,'Incertitudes conditionnelles',fontsize=18,weight='bold',color='#123c43');f.text(.09,.89,f'{int(out.Commun.sum())}/{n} tirages communs | Graine {seed}',fontsize=10);f.text(.09,.86,f'Rugosités ±{rough} % · pente ±{slope} % · D50 ±{grain} %',fontsize=10)
+        ax=f.add_axes([.16,.49,.70,.28]);metric='Vitesse moyenne (m/s)';c=out[out.Commun]
+        if len(c):ax.boxplot([c['Avant | '+metric],c['Après | '+metric]],labels=['Avant','Après']);ax.set_ylabel(metric);ax.grid(axis='y',alpha=.2)
+        else:ax.text(.5,.5,'Aucun tirage commun valide',ha='center',transform=ax.transAxes)
+        ax=f.add_axes([.09,.20,.82,.19]);ax.axis('off');sub=summary[(summary.Indicateur.isin([metric,'Hauteur max (m)','Shields / seuil'])) & (summary.Scénario=='Écart après − avant')];t=ax.table(cellText=[[row.Indicateur,f'{row.P05:.3f}',f'{row.Médiane:.3f}',f'{row.P95:.3f}'] for row in sub.itertuples()],colLabels=['Écart après − avant','P05','Médiane','P95'],cellLoc='center',colWidths=[.49,.17,.17,.17],loc='center');t.auto_set_font_size(False);t.set_fontsize(9);t.scale(1,1.6);f.text(.09,.14,'Dispersion sous hypothèses uniformes appariées, non intervalle de confiance.',fontsize=9);pdf.savefig(f)
+
+
+def export_zip10(p,state,df,hyd=None,source='',aligned=False):
+    science=current_science(p,state);buf=io.BytesIO()
+    with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('projet.json',workspace_bytes(p,state));z.writestr('diagnostic.csv',df.to_csv(sep=';'));z.writestr('diagnostic.xlsx',excel_export(p,df));z.writestr('profils.png',png_profile(p['avant'],p['apres']));z.writestr('rapport.pdf',report_pdf(p,df,hyd,source,aligned,science))
+        if hyd is not None:z.writestr('hydrologie/chronique.csv',hyd.to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_annuel.csv',period_stats(hyd).to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_mensuel.csv',period_stats(hyd,True).to_csv(index=False,sep=';'));z.writestr('hydrologie/episodes.csv',episodes(hyd).to_csv(index=False,sep=';'))
+        if 'mc' in science:z.writestr('incertitudes/tirages.csv',science['mc'][1].to_csv(index=False,sep=';'));z.writestr('incertitudes/quantiles.csv',mc_summary(science['mc'][1]).to_csv(index=False,sep=';'))
+        if 'cal' in science:z.writestr('calage/erreurs.csv',science['cal'][3].to_csv(index=False,sep=';'));z.writestr('calage/predictions.csv',science['cal'][4].to_csv(index=False,sep=';'))
+        z.writestr('LIRE.txt','HydroRestore V10 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS)
+    return buf.getvalue()
+
+
+def v10_tests():
+    rows=[]
+    def check(name,v):rows.append({'Test':name,'Réussi':bool(v)})
+    # Elevated flat internal to the minor bed, not a global bed minimum.
+    s=make_profile([-8,-5,-4,-2,-1,1,2,4,5,8],[5,3,1,1,0,0,1,1,3,5],-5,5,.03,.06,.06,.001,'Banquettes test')
+    q1=reach_flow(s,1-1e-6);q2=reach_flow(s,1+1e-6)
+    check('V10 banquettes : continuité locale',abs(q2-q1)<1e-4)
+    check('V10 banquettes : inversion au-dessus',np.isclose(reach_result(s,reach_flow(s,1.2),20,.045)['Cote eau (m)'],1.2))
+    check('V10 sous-sections : conservation aire',np.isclose(sum(v[0] for v in reach_parts(s,1.2)),profile_geometry(s.x,s.z,1.2)[0]))
+    check('V10 sous-sections : conservation débit',np.isclose(sum(reach_zone_flows(s,1.2)),reach_flow(s,1.2)))
+    pocket=make_profile([-10,-8,-6,-4,-2,0,2,4,8,10],[6,.5,3,2,1,0,1,2,3,6],-4,4,.03,.065,.09,.001,'Saut test')
+    try:normal_stage(pocket,26.);refused=False
+    except ValueError:refused=True
+    check('V10 saut de connectivité : débit dans le saut refusé',refused)
+    multi=make_profile([-100,-90,-50,-10,-5,0,5,10,20],[6,4,.99,1,.5,0,.5,3,6],-90,10,.03,.06,.06,.001,'Racines test')
+    try:normal_stage(multi,4.);refused=False
+    except ValueError as e:refused='Plusieurs hauteurs' in str(e)
+    check('V10 plusieurs racines : ambiguïté détectée',refused)
+    a,b=default_profile(),default_profile(True);p={'nom':'Test','Q':20.,'d50':20.,'tc':.045,'avant':a,'apres':b}
+    d=pd.DataFrame({'date':pd.to_datetime(['2024-01-01','2024-01-03']),'Q':[20.,20.]});o=common_daily(d,a,b,20,.045);c=period_stats(o).iloc[0]
+    check('V10 année bissextile : jours attendus',c['Jours attendus']==366)
+    check('V10 couverture observations : 2/366',np.isclose(c['Couverture observations (%)'],200/366))
+    check('V10 couverture modèle : 100 % des observés',c['Couverture commune (%)']==100)
+    o.attrs.update(start='2024-01-01',end='2024-02-29');m=period_stats(o,True)
+    check('V10 mois absent représenté',len(m)==2 and m.iloc[1]['Jours observés']==0 and np.isnan(m.iloc[1]['Après majeur (%)']))
+    check('V10 épisodes : interruption par jour manquant',len(episodes(o).query('Scénario == "Après"'))==2)
+    state={'variants9':{'A':b},'variantsbase9':variant_base(p),'rawhyd10':(d,'Test',date(2024,1,1),date(2024,12,31)),'metadata10':{'Cours d’eau':'Test'},'editor7':{'signature':(a,b),'base':a,'draft':b,'steps':[(a,'test')],'serial':1}}
+    loaded,restored=read_workspace(workspace_bytes(p,state));check('V10 JSON : projet intact',loaded==p);check('V10 JSON : variantes et brouillon',restored['variants9']==state['variants9'] and restored['editor7']['draft']==b and len(restored['editor7']['steps'])==1);check('V10 JSON : chronique et métadonnées',restored['rawhyd10'][0].equals(d) and restored['metadata10']==state['metadata10']);check('V10 JSON : rétrocompatibilité',read_workspace(project_bytes(p))[0]==p)
+    return pd.DataFrame(rows)
 
 
 def workspace():
@@ -1417,7 +1614,7 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V9.0</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V10.0</span></div>',unsafe_allow_html=True)
     nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
@@ -1502,6 +1699,13 @@ def workspace():
                     st.subheader(name); fig=reach_fig(s,res['Cote eau (m)']);fig.update_xaxes(range=[min(a.x[0],b.x[0]),max(a.x[-1],b.x[-1])]);fig.update_yaxes(range=[min(min(a.z),min(b.z)),max(max(a.z),max(b.z))]); st.plotly_chart(fig,width='stretch',key='diag'+name)
             st.dataframe(d.round(3),width='stretch');st.caption('Échelles communes. Une cote est comparable uniquement si le référentiel vertical est commun. Puissance spécifique = ρgQI / largeur active.')
         except ValueError as e:st.warning(str(e))
+        if st.checkbox('Visualiser la relation cote / débit et les transitions',value=False):
+            fig=go.Figure()
+            for sec,name in [(a,'Avant'),(b,'Après')]:
+                exact,segments=stage_brackets(sec);xx=[];yy=[]
+                for l,r,ql,qr in segments:xx.extend([ql,qr,None]);yy.extend([l,r,None])
+                fig.add_scatter(x=xx,y=yy,name=name,mode='lines',line=dict(color=COLORS[name]))
+            fig.update_layout(xaxis_title='Q (m³/s)',yaxis_title='Cote (m)',height=370);st.plotly_chart(fig,width='stretch');st.caption('Courbe théorique en régime uniforme, branches tracées séparément aux transitions. Plusieurs solutions détectées : calcul refusé.')
         if st.checkbox('Calculer les courbes multi-débits',value=False):
             fig=make_subplots(rows=2,cols=2,subplot_titles=['Profondeur maximale','Vitesse moyenne','Contrainte mineure','Part du lit majeur']);metrics=['Hauteur max (m)','Vitesse moyenne (m/s)','Contrainte mineure (Pa)','Débit majeur total (%)']
             for s,name in [(a,'Avant'),(b,'Après')]:
@@ -1516,12 +1720,19 @@ def workspace():
     elif page=='Hydrologie':
         st.header('Hydrologie et sollicitation du lit majeur')
         st.caption('Comparaison sur les mêmes jours modélisables. Les moyennes journalières masquent les pointes de crue. Jours absents ≠ jours secs.')
-        src=st.radio('Source',['CSV personnel','Hub’Eau'],horizontal=True,key='hyd6source'); d=None
+        src=st.radio('Source',['CSV personnel','Hub’Eau','Chronique sauvegardée'],horizontal=True,key='hyd6source'); d=None; source=''; start=end=None
         if src=='CSV personnel':
             import_guide(st,'debit','sixhyd'); f=st.file_uploader('Chronique date,Q',type='csv',key='hyd6file')
             if f:
-                try:d=clean_daily(pd.read_csv(f,sep=None,engine='python'))
+                try:
+                    d=clean_daily(pd.read_csv(f,sep=None,engine='python'));source='CSV utilisateur — '+f.name
+                    if len(d):
+                        cc=st.columns(2);start=cc[0].date_input('Début de période étudiée',date(d.date.min().year,1,1),key='csvstart10');end=cc[1].date_input('Fin de période étudiée',date(d.date.max().year,12,31),key='csvend10')
                 except Exception as e:st.error(str(e))
+        elif src=='Chronique sauvegardée':
+            raw=st.session_state.get('rawhyd10')
+            if raw is None:st.info('Aucune chronique sauvegardée.')
+            else:d,source,start,end=raw;st.caption(source)
         else:
             if 'stationcode9' not in st.session_state:st.session_state.stationcode9='Q931251001'
             station_picker(st)
@@ -1532,25 +1743,37 @@ def workspace():
                     try:
                         with st.spinner('Interrogation de Hub’Eau…'):st.session_state.hyd6=(key,fetch_daily(code,start,end)[0])
                     except Exception as e:st.error(str(e))
-            saved=st.session_state.get('hyd6');d=saved[1] if saved and saved[0]==key else None
+            saved=st.session_state.get('hyd6');d=saved[1] if saved and saved[0]==key else None;source='Hub’Eau — '+code
         if d is not None and len(d):
+            try:start,end=study_bounds(d,start,end);d=d[d.date.between(start,end)].reset_index(drop=True)
+            except ValueError as e:st.error(str(e));return
+            if d.empty:st.warning('Aucune observation dans la période sélectionnée.');return
+            previous=st.session_state.get('rawhyd10');identity=(source,start.date(),end.date())
+            if previous is None or previous[1:]!=identity or not previous[0].equals(d):
+                st.session_state.pop('hydreport9',None);st.session_state.pop('hydresult6',None)
+            st.session_state.rawhyd10=(d.copy(),*identity)
             if len(d)>3653 or (d.date.max()-d.date.min()).days>3653:st.error('Maximum 3653 observations quotidiennes sur une période de dix ans.');return
-            st.metric('Jours observés',len(d));st.caption(f'Du {d.date.min():%d/%m/%Y} au {d.date.max():%d/%m/%Y} ; {int((d.date.max()-d.date.min()).days+1-len(d))} jours absents entre ces dates.')
+            cv=coverage(d,start,end);cols=st.columns(3);cols[0].metric('Jours observés',f'{len(d)}/{cv["Jours attendus"]}');cols[1].metric('Couverture des observations',f'{cv["Couverture observations (%)"]:.1f} %');cols[2].metric('Jours manquants',cv['Jours manquants']);st.caption(f'Période étudiée : {start:%d/%m/%Y} – {end:%d/%m/%Y} · {source}')
+            if cv['Couverture observations (%)']<90:st.warning('Chronique incomplète : les fréquences observées ne représentent pas nécessairement toute la période.')
             fig=go.Figure(go.Scatter(x=d.date,y=d.Q,name='Débit',line=dict(color='#087f85')));fig.update_layout(yaxis_title='Q (m³/s)',height=300);st.plotly_chart(fig,width='stretch')
             qs=np.sort(d.Q.to_numpy())[::-1];fig=go.Figure(go.Scatter(x=100*np.arange(1,len(qs)+1)/(len(qs)+1),y=qs,line=dict(color='#087f85')));fig.update_layout(xaxis_title='Fréquence de dépassement empirique (%)',yaxis_title='Débit (m³/s)',height=300);st.plotly_chart(fig,width='stretch')
             import hashlib
-            key=hashlib.sha256(json.dumps({'avant':asdict(a),'apres':asdict(b),'d50':d50,'tc':tc},sort_keys=True).encode()+d.to_csv(index=False).encode()).hexdigest()
+            key=hashlib.sha256(json.dumps({'avant':asdict(a),'apres':asdict(b),'d50':d50,'tc':tc},sort_keys=True).encode()+d.to_csv(index=False).encode()+str((start,end,source)).encode()).hexdigest()
             if st.button('Calculer la comparaison hydrologique',type='primary'):
                 with st.spinner('Calcul des jours modélisables…'):
-                    st.session_state.hydresult6=(key,common_daily(d,a,b,d50,tc))
-                    st.session_state.hydreport9=(hydro_signature(p),st.session_state.hydresult6[1],('Hub’Eau — '+code if src=='Hub’Eau' else 'CSV utilisateur — '+f.name))
+                    out=common_daily(d,a,b,d50,tc);out.attrs.update(start=str(start.date()),end=str(end.date()));st.session_state.hydresult6=(key,out)
+                    st.session_state.hydreport9=(hydro_signature(p),out,source)
             saved=st.session_state.get('hydresult6')
             if saved and saved[0]==key:
-                out=saved[1]; st.metric('Jours communs modélisables',int(out.Commun.sum()),f'{100*out.Commun.mean():.1f} % des jours observés',delta_color='off')
+                out=saved[1];cv=coverage(out);cols=st.columns(3);cols[0].metric('Couverture observations',f'{cv["Couverture observations (%)"]:.1f} %');cols[1].metric('Domaine commun / observés',f'{cv["Couverture commune (%)"]:.1f} %');cols[2].metric('Domaine commun / période',f'{cv["Couverture totale modèle (%)"]:.1f} %')
                 freq=st.radio('Regroupement',['Annuel','Mensuel'],horizontal=True);stats=period_stats(out,freq=='Mensuel');st.dataframe(stats.round(2),width='stretch')
                 fig=go.Figure()
                 for name in ['Avant','Après']:fig.add_bar(x=stats.Période,y=stats[name+' majeur (%)'],name=name,marker_color=COLORS[name])
                 fig.update_layout(barmode='group',yaxis_title='Jours de sollicitation (%) — domaine commun',height=350);st.plotly_chart(fig,width='stretch')
+                fig=go.Figure()
+                for name in ['Avant','Après']:fig.add_bar(x=stats.Période,y=stats[name+' mobilité (%)'],name=name,marker_color=COLORS[name])
+                fig.update_layout(barmode='group',yaxis_title='Mobilité indicative (%) — domaine commun',height=320);st.plotly_chart(fig,width='stretch')
+                ev=episodes(out);st.subheader('Épisodes de sollicitation observés');st.caption('Une journée absente ou non modélisable coupe un épisode : durées minimales observées, non durées réelles de crue.');st.dataframe(ev,hide_index=True,width='stretch');st.download_button('Épisodes CSV',ev.to_csv(index=False,sep=';'),'episodes.csv')
                 st.download_button('Bilan CSV',stats.to_csv(index=False,sep=';'),'bilan_commun.csv');st.download_button('Chronique CSV',out.to_csv(index=False,sep=';'),'chronique_commun.csv')
     elif page=='Sédiments et sensibilité':
         st.header('Mobilité potentielle et incertitude')
@@ -1598,10 +1821,17 @@ def workspace():
         science9(st,p)
     elif page=='Exports et sauvegarde':
         st.header('Enregistrer et partager un projet')
-        st.download_button('Sauvegarder le projet JSON',project_bytes(p),'hydrorestore_projet.json','application/json');st.caption('Le fichier contient les deux profils et paramètres, mais pas les chroniques hydrologiques. Aucun compte n’est nécessaire. Les données ne sont pas sauvegardées durablement sur le serveur.')
+        with st.expander('Métadonnées du projet'):
+            meta=st.session_state.setdefault('metadata10',{})
+            for label in ['Cours d’eau / tronçon','Origine et date des levés','Référentiel vertical','Hypothèses et remarques']:
+                meta[label]=st.text_area(label,value=meta.get(label,''),max_chars=1000,key='meta10'+label+str(rev))
+        st.download_button('Sauvegarder le projet JSON complet',workspace_bytes(p,st.session_state),'hydrorestore_projet.json','application/json');st.caption('Profils, paramètres, variantes, brouillon et journal, métadonnées et dernière chronique chargée. Les analyses doivent être recalculées après ouverture. Ne pas partager de données confidentielles.')
         f=st.file_uploader('Ouvrir un projet JSON',type='json')
         if f and st.button('Charger le projet'):
-            try:st.session_state.project6=read_project(f.getvalue());st.session_state.rev6+=1;st.rerun()
+            try:
+                loaded,state=read_workspace(f.getvalue())
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10']:st.session_state.pop(k,None)
+                st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
         with st.expander('Bilan géométrique des terrassements'):
@@ -1614,10 +1844,15 @@ def workspace():
             saved=st.session_state.get('hydreport9');valid=bool(saved and saved[0]==hydro_signature(p));aligned=st.checkbox('Inclure les terrassements : je confirme les mêmes repères x et z',key='reportaligned9');include=st.checkbox('Inclure le dernier bilan hydrologique calculé',value=valid,disabled=not valid,key='reporthyd9')
             if not valid:st.caption('Aucun bilan hydrologique compatible : recalculer dans Hydrologie pour l’inclure.')
             if valid:st.caption('Dernier bilan compatible : '+saved[2]+f' · {saved[1].date.min():%d/%m/%Y} – {saved[1].date.max():%d/%m/%Y}')
-            st.download_button('Rapport scientifique PDF',report_pdf(p,df,saved[1] if valid and include else None,saved[2] if valid and include else '',aligned),'rapport_scientifique.pdf','application/pdf',key='report9')
+            hyd=saved[1] if valid and include else None;source=saved[2] if valid and include else '';science=current_science(p,st.session_state)
+            st.caption('Dernières analyses compatibles incluses : '+(', '.join({'cal':'calage','mc':'Monte-Carlo'}[k] for k in science) if science else 'aucun calage ou Monte-Carlo calculé pour ces paramètres.'))
+            st.download_button('Rapport scientifique PDF',report_pdf(p,df,hyd,source,aligned,science),'rapport_scientifique.pdf','application/pdf',key='report9')
+            if st.button('Préparer le ZIP complet',key='zip10'):
+                with st.spinner('Génération des exports…'):st.download_button('Télécharger le ZIP complet',export_zip10(p,st.session_state,df,hyd,source,aligned),'hydrorestore_diagnostic.zip','application/zip',on_click='ignore')
         except ValueError as e:st.warning(str(e))
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V10 :** subdivision de la débitance des banquettes horizontales internes surélevées ; recherche des racines par intervalles de cote sans traverser les sauts de connectivité. Une ambiguïté détectée entraîne un refus, non une interpolation forcée. Le balayage numérique ne garantit pas de détecter toutes les racines d’un profil complexe. Couverture des observations et du domaine commun séparées ; sauvegarde JSON version 2 et exports groupés.')
         st.markdown('**V9 :** calage exploratoire de Manning par facteur commun avec contrôle sur des débits distincts ; Monte-Carlo apparié à distributions uniformes supposées ; comparaison de variantes à paramètres globaux identiques. Aucun calage terrain n’a été réalisé sur les démonstrations. [Référence USACE sur le calage](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/performing-a-1d-unsteady-flow-analysis/calibration-of-unsteady-flow-models).')
         st.markdown('**Paramètres globaux V8 :** modifiez le nom du projet, le débit instantané, le D50 et le seuil de Shields dans la barre latérale. Ces valeurs sont partagées entre les modules du projet et sauvegardées dans le fichier JSON. Les analyses hydrologiques utilisent les débits de la chronique et doivent être relancées si les paramètres de calcul changent. Le mode historique V5.2 reste indépendant.')
         st.markdown('**Atelier V7 :** les interventions modifient le profil en travers, pas la dynamique morphologique. Le journal du brouillon est exportable séparément. Les surfaces de terrassement sont intégrées sur l’emprise commune après interpolation linéaire et insertion des croisements ; une estimation de volume suppose une section constante le long du tronçon.')
@@ -1625,7 +1860,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
