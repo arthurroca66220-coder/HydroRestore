@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '12.0'
+VERSION = '12.0.1'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -834,6 +834,37 @@ def read_project(raw):
 
 def profile_from_dict(d):
     return make_profile(**{k:d[k] for k in ('x','z','left','right','n','nf','nright','I','source','connected')})
+
+
+def current_reach_profile(value):
+    """Streamlit reruns redefine dataclasses; restore older session instances safely."""
+    from dataclasses import is_dataclass
+    if isinstance(value, ReachProfile):
+        return value
+    if is_dataclass(value) and not isinstance(value, type) and type(value).__name__ == 'ReachProfile':
+        try:
+            return profile_from_dict(asdict(value))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError('Profil conservé en session invalide : '+str(exc)) from exc
+    raise ValueError('Deux profils valides par section.')
+
+
+def restore_session_profiles(state):
+    """Rebind profile objects without clearing project data or calculated tables."""
+    from dataclasses import is_dataclass
+    def visit(value):
+        if is_dataclass(value) and not isinstance(value,type) and type(value).__name__=='ReachProfile':
+            return current_reach_profile(value)
+        if isinstance(value,dict):
+            return {k:visit(v) for k,v in value.items()}
+        if isinstance(value,list):
+            return [visit(v) for v in value]
+        if isinstance(value,tuple):
+            return tuple(visit(v) for v in value)
+        return value
+    keys=('project6','troncon11','variants9','editor7','cal9')
+    restored={k:visit(state[k]) for k in keys if k in state}
+    for k,v in restored.items(): state[k]=v
 
 
 def variant_base(p):
@@ -1607,7 +1638,7 @@ def validate_troncon(sections):
         if not name or name[0] in '=+-@' or len(name)>60 or name in names or not np.isfinite(pk) or pk<0 or pk>1e7 or pk in pks:
             raise ValueError('Identifiants uniques (commençant par une lettre ou un chiffre de préférence) et chaînages distincts, finis, positifs ou nuls (m).')
         a,b=item['avant'],item['apres']
-        if not isinstance(a,ReachProfile) or not isinstance(b,ReachProfile):raise ValueError('Deux profils valides par section.')
+        a,b=current_reach_profile(a),current_reach_profile(b)
         points+=len(a.x)+len(b.x)
         if max(len(a.x),len(b.x))>500:raise ValueError('500 points maximum par profil dans ce module.')
         names.add(name);pks.add(pk);out.append(dict(section=name,pk_m=pk,avant=a,apres=b))
@@ -2005,7 +2036,14 @@ def gvf_page(st,p,rev):
     st.caption('V12 — calcul permanent par pas standards, de l’aval vers l’amont, en régime fluvial. Q commun à toutes les sections.')
     state=st.session_state
     if 'troncon11' not in state:state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True)
-    data=state.troncon11;sections=validate_troncon(data['sections'])
+    data=state.troncon11
+    try:
+        sections=validate_troncon(data['sections']);data['sections']=sections
+    except (ValueError, KeyError, TypeError) as exc:
+        st.error('Tronçon invalide : '+str(exc))
+        if st.button('Configurer ou réimporter le tronçon',key='gvf_recover'):
+            state.hr_page='Tronçon V11';st.rerun()
+        return
     st.caption('Source : '+data['source']+' · Référentiel : '+(data['reference'] or 'non renseigné'))
     if st.button('Configurer les profils et les repères du tronçon',key='gvf_open'):
         state.hr_page='Tronçon V11';st.rerun()
@@ -2079,6 +2117,35 @@ def v12_tests():
     return pd.DataFrame(rows)
 
 
+def v121_tests():
+    from dataclasses import make_dataclass, fields
+    rows=[]
+    def check(name,v):rows.append({'Test':'V12.0.1 '+name,'Réussi':bool(v)})
+    OldProfile=make_dataclass('ReachProfile',[(f.name,f.type) for f in fields(ReachProfile)],frozen=True)
+    a,b=default_profile(),default_profile(True)
+    old=lambda s:OldProfile(**asdict(s))
+    olda,oldb=old(a),old(b)
+    check('ancien type distinct',not isinstance(olda,ReachProfile))
+    check('conversion sans perte',current_reach_profile(olda)==a)
+    sec=demo_troncon();data=dict(sections=[dict(i,avant=old(i['avant']),apres=old(i['apres'])) for i in sec],source='Fictif',reference='Commun',aligned=True)
+    p=dict(nom='Test',Q=20.,d50=20.,tc=.045,avant=olda,apres=oldb)
+    state=dict(project6=p,troncon11=data,variants9={'Variante':oldb},editor7=dict(signature=(olda,oldb),base=olda,draft=oldb,steps=[(olda,'Intervention')],serial=1),cal9=('key',(1.,oldb)))
+    check('validation directe de sections anciennes',validate_troncon(data['sections'])==sec)
+    restore_session_profiles(state)
+    check('projet et variantes préservés',state['project6']['avant']==a and state['variants9']['Variante']==b)
+    check('brouillon et historique préservés',state['editor7']['signature']==(a,b) and state['editor7']['steps']==[(a,'Intervention')])
+    check('calage conservé',state['cal9'][1][1]==b)
+    check('tronçon préservé',state['troncon11']['sections']==sec)
+    restore_session_profiles(state)
+    check('conversion répétable',state['troncon11']['sections']==sec)
+    try:current_reach_profile({'x':[0,1]});ok=False
+    except ValueError:ok=True
+    check('type invalide refusé',ok)
+    df,_=gvf_compare(state['troncon11'],state['project6'],('cote',101.7,101.7,.1,.3))
+    check('lignes d’eau après restauration de session',len(df)==10 and df['État'].eq('OK').all())
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -2108,7 +2175,7 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V12.0</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V12.0.1</span></div>',unsafe_allow_html=True)
     nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
@@ -2123,6 +2190,12 @@ def workspace():
     if 'project6' not in st.session_state:
         st.session_state.project6={'nom':'Démonstration – restauration fluviale','Q':20.,'d50':20.,'tc':.045,'avant':default_profile(),'apres':default_profile(True)}
         st.session_state.rev6=0
+    try:
+        restore_session_profiles(st.session_state)
+    except ValueError as exc:
+        st.error('Impossible de restaurer les profils conservés : '+str(exc))
+        st.info('Ouvrir une nouvelle session ou réimporter une sauvegarde JSON si disponible. Les données existantes ne sont pas effacées automatiquement.')
+        return
     global_sidebar(st)
     p=st.session_state.project6; a,b=p['avant'],p['apres']; Q,d50,tc=p['Q'],p['d50'],p['tc']; rev=st.session_state.rev6
     if page=='Accueil':
@@ -2360,7 +2433,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
