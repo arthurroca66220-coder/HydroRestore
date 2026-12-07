@@ -625,11 +625,11 @@ import io
 import json
 from datetime import date
 
-VERSION = '11.0'
+VERSION = '12.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
-LIMITS = ('Modèle 1D permanent et uniforme, sans validation terrain intégrée. Pas de remous, de propagation de crue, '
+LIMITS = ('Diagnostic local : modèle 1D permanent et uniforme, sans remous dans ce module. Pas de propagation de crue, '
           'de transport solide calculé ni de diagnostic biologique. Les profils de démonstration sont fictifs. '
           'Ne pas utiliser seul pour dimensionner des travaux ou évaluer le risque d’inondation.')
 
@@ -1555,7 +1555,10 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         if state.get('troncon11') is not None:
             tr=state['troncon11'];z.writestr('troncon/profils.csv',troncon_frame(tr['sections']).to_csv(index=False));saved=state.get('tr11result')
             if saved and saved[0]==troncon_signature(tr,p):z.writestr('troncon/diagnostic.xlsx',troncon_export(tr,p,saved[1]))
-        z.writestr('LIRE.txt','HydroRestore V11 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS)
+        gv=state.get('gvf12result'); tr=state.get('troncon11')
+        if gv and tr and gv[0]==gvf_signature(tr,p,gv[1]):
+            z.writestr('troncon/lignes_eau.xlsx',gvf_export(tr,p,gv[1],gv[2]));z.writestr('troncon/lignes_eau.csv',gv[2][0].to_csv(index=False,sep=';'))
+        z.writestr('LIRE.txt','HydroRestore V12 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -1748,7 +1751,7 @@ def troncon_export(data,p,results):
 
 def troncon_page(st,p,rev):
     st.header('Tronçon fluvial · plusieurs sections')
-    st.info('V11 — Diagnostic local de sections successives à débit commun. Pas de solveur de remous, de continuité longitudinale ni de ligne d’eau hydraulique. Les points d’eau sont calculés indépendamment.')
+    st.info('V11 — Diagnostic local de sections successives à débit commun. Les points d’eau sont calculés indépendamment. Pour les remous et les cotes couplées par l’équation d’énergie, ouvrir le module Lignes d’eau (V12).')
     state=st.session_state
     if 'troncon11' not in state:state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True)
     data=state.troncon11;sections=data['sections']
@@ -1844,6 +1847,238 @@ def v11_tests():
     return pd.DataFrame(rows)
 
 
+# --- V12 : écoulement permanent progressivement varié, pas standards ---
+# Alpha = 1, pente de frottement moyenne arithmétique, Q constant.
+GVF_LIMITS = ('Pas standards 1D permanents en régime fluvial uniquement ; alpha = 1, débit constant, '
+              'distances représentées par le chaînage. Pas de ressaut, ouvrage, apport latéral, propagation de crue '
+              'ni échange transversal résolu. Hypothèses non calibrées ; sections et conditions aux limites à vérifier.')
+GVF_REF = 'https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.2/theoretical-basis-for-one-dimensional-and-two-dimensional-hydrodynamic-calculations/1d-steady-flow-water-surface-profiles/equations-for-basic-profile-calculations'
+
+
+def gvf_state(s,h,Q):
+    """Hydraulic state at imposed absolute stage, not a normal-depth calculation."""
+    low,high,_,_=topo_levels(s)
+    if not np.isfinite(h) or not np.isfinite(Q) or not Q>0 or not low<h<high:
+        raise ValueError('Cote hors domaine du levé ou débit non positif.')
+    groups=panel_parts(s,h)
+    A=sum(a for group in groups for a,_,_,_ in group)
+    T=sum(w for group in groups for _,_,w,_ in group)
+    K=sum(a*(a/per)**(2/3)/n for group in groups for a,per,_,n in group if a>0 and per>0)
+    if min(A,T,K)<=1e-14:raise ValueError('Section active ou débitance insuffisante.')
+    V=Q/A; vh=V*V/(2*G); sf=(Q/K)**2; fr=V/np.sqrt(G*A/T)
+    if not np.isfinite([V,vh,sf,fr]).all():raise ValueError('État hydraulique non fini.')
+    return dict(h=float(h),depth=float(h-low),A=A,T=T,K=K,V=V,vh=vh,sf=sf,fr=fr,E=float(h+vh))
+
+
+def gvf_losses(up,down,L,cc,ce):
+    hf=L*(up['sf']+down['sf'])/2
+    dv=down['vh']-up['vh']
+    ht=(cc if dv>=0 else ce)*abs(dv)
+    return hf,ht
+
+
+def gvf_residual(up,down,L,cc,ce):
+    hf,ht=gvf_losses(up,down,L,cc,ce)
+    # Subtract stage and velocity head separately to reduce datum cancellation.
+    return (up['h']-down['h'])+(up['vh']-down['vh'])-hf-ht
+
+
+def gvf_subcritical(r):
+    # With alpha=1 this global Froude is consistent with the adopted energy head.
+    # Near-critical solutions are not robust enough for this exploratory solver.
+    return r['fr']<0.98
+
+
+def gvf_step(s,down,Q,L,cc=.1,ce=.3):
+    if not np.isfinite([Q,L,cc,ce]).all() or Q<=0 or L<=0 or not (0<=cc<=1 and 0<=ce<=1):
+        raise ValueError('Débit, distance ou coefficients de pertes invalides.')
+    if not gvf_subcritical(down):raise ValueError('État aval critique, proche du critique ou torrentiel.')
+    low,high,_,_=topo_levels(s)
+    levels=np.unique(np.r_[low,np.asarray(s.z)[(np.asarray(s.z)>low)&(np.asarray(s.z)<high)],high])
+    roots=[]
+    def f(h):return gvf_residual(gvf_state(s,float(h),Q),down,L,cc,ce)
+    def add(h):
+        try:
+            r=gvf_state(s,float(h),Q)
+            if gvf_subcritical(r) and abs(gvf_residual(r,down,L,cc,ce))<=1e-6:
+                roots.append(float(h))
+        except (ValueError,OverflowError,ZeroDivisionError):pass
+    # Geometry and connectivity events form separate intervals. Never bracket a jump.
+    for h in levels[1:-1]:add(h)
+    for a,b in zip(levels,levels[1:]):
+        if b<=a:continue
+        # Open interval endpoints; logarithmic near-end samples improve detection
+        # for small depths and near abrupt transitions, without crossing events.
+        lo=np.nextafter(a,b);hi=np.nextafter(b,a)
+        if hi<=lo:continue
+        xs=np.unique(np.r_[np.linspace(lo,hi,13),a+(b-a)*np.array([.00001,.001,.01,.99,.999,.99999])])
+        ys=[]
+        for h in xs:
+            try:ys.append(f(h))
+            except (ValueError,OverflowError,ZeroDivisionError):ys.append(np.nan)
+        for x,y in zip(xs,ys):
+            if np.isfinite(y) and abs(y)<1e-8:add(x)
+        for l,r,fl,fr in zip(xs,xs[1:],ys,ys[1:]):
+            if not np.isfinite([fl,fr]).all() or fl==0 or fr==0 or np.sign(fl)==np.sign(fr):continue
+            try:add(brentq(f,l,r,xtol=1e-11,maxiter=100))
+            except (ValueError,RuntimeError,OverflowError,ZeroDivisionError):pass
+    unique=[]
+    for h in sorted(roots):
+        if not unique or abs(h-unique[-1])>1e-6:unique.append(h)
+    if not unique:raise ValueError('Aucune solution fluviale résolue (Fr < 0,98) : capacité, régime, discontinuité ou espacement des sections à vérifier.')
+    if len(unique)>1:raise ValueError('Plusieurs solutions fluviales détectées : aucun choix arbitraire.')
+    up=gvf_state(s,unique[0],Q);hf,ht=gvf_losses(up,down,L,cc,ce)
+    return up,hf,ht,gvf_residual(up,down,L,cc,ce)
+
+
+GVF_FIELDS=['Cote eau (m)','Profondeur max (m)','Charge totale (m)','Vitesse (m/s)','Section active (m²)','Largeur active (m)','Froude global','Pente de frottement (m/m)','Perte frottement vers aval (m)','Perte transition vers aval (m)','Résidu énergie (m)']
+
+
+def gvf_profile(sections,which,Q,boundary='normal',stage=None,cc=.1,ce=.3):
+    sections=validate_troncon(sections)
+    if which not in ('avant','apres') or boundary not in ('normal','cote') or not np.isfinite([Q,cc,ce]).all() or not (Q>0 and 0<=cc<=1 and 0<=ce<=1):raise ValueError('Paramètres des pas standards invalides.')
+    rows=[];down=None;pkdown=None
+    for i,item in enumerate(reversed(sections)):
+        s=item[which];pk=item['pk_m']; row={'Section':item['section'],'PK (m)':pk,'Scénario':'Avant' if which=='avant' else 'Après','Fond min. (m)':min(s.z),'État':'OK',**{k:np.nan for k in GVF_FIELDS}}
+        try:
+            if i==0:
+                h=normal_stage(s,Q) if boundary=='normal' else float(stage)
+                r=gvf_state(s,h,Q)
+                if not gvf_subcritical(r):raise ValueError('Condition aval critique, proche du critique ou torrentielle (Fr ≥ 0,98).')
+                hf=ht=res=np.nan
+            elif down is None:raise ValueError('Non calculé : échec à une section aval.')
+            else:r,hf,ht,res=gvf_step(s,down,Q,pkdown-pk,cc,ce)
+            row.update(dict(zip(GVF_FIELDS,[r['h'],r['depth'],r['E'],r['V'],r['A'],r['T'],r['fr'],r['sf'],hf,ht,res])))
+            down=r;pkdown=pk
+        except (ValueError,TypeError) as e:row['État']=str(e);down=None
+        rows.append(row)
+    return pd.DataFrame(rows[::-1])
+
+
+def gvf_compare(data,p,settings):
+    if not data.get('aligned') or not str(data.get('reference','')).strip():raise ValueError('Confirmer le référentiel commun dans Tronçon fluvial avant le calcul.')
+    mode,stage_a,stage_b,cc,ce=settings
+    rows=pd.concat([gvf_profile(data['sections'],which,p['Q'],mode,h,cc,ce) for which,h in [('avant',stage_a),('apres',stage_b)]],ignore_index=True)
+    a=rows[rows['Scénario']=='Avant'].set_index('Section');b=rows[rows['Scénario']=='Après'].set_index('Section');delta=pd.DataFrame({'PK (m)':a['PK (m)'],'Cote avant (m)':a['Cote eau (m)'],'Cote après (m)':b['Cote eau (m)'],'Écart de cote (m)':b['Cote eau (m)']-a['Cote eau (m)'],'Écart vitesse (m/s)':b['Vitesse (m/s)']-a['Vitesse (m/s)']}).reset_index()
+    return rows,delta
+
+
+def gvf_signature(data,p,settings):
+    return hashlib.sha256(json.dumps([troncon_signature(data,p),list(settings)],allow_nan=False).encode()).hexdigest()
+
+
+def gvf_figure(rows,energy=True):
+    fig=go.Figure()
+    for name,color in COLORS.items():
+        d=rows[rows['Scénario']==name].sort_values('PK (m)')
+        fig.add_scatter(x=d['PK (m)'],y=d['Fond min. (m)'],name='Fond '+name,mode='lines+markers',line=dict(color=color,dash='dot'),connectgaps=False)
+        fig.add_scatter(x=d['PK (m)'],y=d['Cote eau (m)'],name='Eau '+name,mode='lines+markers',line=dict(color=color,width=3),connectgaps=False)
+        if energy:fig.add_scatter(x=d['PK (m)'],y=d['Charge totale (m)'],name='Charge '+name,mode='lines+markers',line=dict(color=color,dash='dash'),connectgaps=False)
+    fig.update_layout(height=470,xaxis_title='Chaînage amont → aval (m)',yaxis_title='Cote / charge (m)',legend=dict(orientation='h',y=-.22),margin=dict(b=100))
+    return fig
+
+
+def gvf_metrics(rows):
+    fields=['Vitesse (m/s)','Froude global','Pente de frottement (m/m)','Perte frottement vers aval (m)']
+    fig=make_subplots(rows=2,cols=2,subplot_titles=fields)
+    for name,color in COLORS.items():
+        d=rows[rows['Scénario']==name].sort_values('PK (m)')
+        for j,k in enumerate(fields):fig.add_scatter(x=d['PK (m)'],y=d[k],name=name,legendgroup=name,showlegend=j==0,mode='lines+markers',connectgaps=False,line=dict(color=color),row=j//2+1,col=j%2+1)
+    fig.add_hline(y=.98,line_dash='dot',line_color='#b36b20',row=1,col=2)
+    fig.update_xaxes(title_text='PK (m)');fig.update_layout(height=520,legend=dict(orientation='h'));return fig
+
+
+def gvf_export(data,p,settings,result):
+    rows,delta=result;mode,ha,hb,cc,ce=settings;buf=io.BytesIO()
+    meta=pd.DataFrame({'Paramètre':['Source','Référentiel','Q (m³/s)','Condition aval','Cote aval avant (m), si imposée','Cote aval après (m), si imposée','Coefficient contraction','Coefficient expansion','Alpha','Pente de frottement','Limites'], 'Valeur':[data['source'],data['reference'],p['Q'],mode,ha,hb,cc,ce,1,'Moyenne arithmétique des pentes aux sections',GVF_LIMITS]})
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        for name,d in [('Sections',rows),('Comparaison',delta),('Topographie',troncon_frame(data['sections'])),('Hypothèses',meta)]:d.to_excel(w,sheet_name=name,index=False)
+        for sheet in w.book.worksheets:
+            for row in sheet.iter_rows():
+                for cell in row:
+                    if cell.data_type=='f':cell.data_type='s'
+    return buf.getvalue()
+
+
+def gvf_page(st,p,rev):
+    st.header('Lignes d’eau · écoulement progressivement varié')
+    st.caption('V12 — calcul permanent par pas standards, de l’aval vers l’amont, en régime fluvial. Q commun à toutes les sections.')
+    state=st.session_state
+    if 'troncon11' not in state:state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True)
+    data=state.troncon11;sections=validate_troncon(data['sections'])
+    st.caption('Source : '+data['source']+' · Référentiel : '+(data['reference'] or 'non renseigné'))
+    if st.button('Configurer les profils et les repères du tronçon',key='gvf_open'):
+        state.hr_page='Tronçon V11';st.rerun()
+    if not data.get('aligned') or not str(data.get('reference','')).strip():st.warning('Confirmer le référentiel vertical commun dans Tronçon fluvial.');return
+    c=st.columns(3);c[0].metric('Sections',len(sections));c[1].metric('Longueur',f'{sections[-1]["pk_m"]-sections[0]["pk_m"]:g} m');c[2].metric('Débit',f'{p["Q"]:g} m³/s')
+    downstream=sections[-1];a,b=downstream['avant'],downstream['apres'];lo=max(min(a.z),min(b.z));hi=min(a.z[0],a.z[-1],b.z[0],b.z[-1]);suggest=(lo+hi)/2
+    if data['source']=='Tronçon fictif de démonstration' and lo<101.7<hi and abs(p['Q']-20.)<1e-8:suggest=101.7
+    mode_label=st.radio('Condition à la limite aval',['Cote d’eau commune imposée','Cotes aval distinctes','Hauteur normale aval (par scénario)'],key='gvf_mode')
+    st.caption('La cote commune est recommandée pour isoler l’effet de la restauration sous une même condition aval. La hauteur normale dépend de la pente locale aval renseignée ; ce choix ne représente pas un niveau mesuré.')
+    cc=st.number_input('Coefficient de contraction',0.,1.,.1,step=.05,key='gvf_cc');ce=st.number_input('Coefficient d’expansion',0.,1.,.3,step=.05,key='gvf_ce')
+    st.caption('Valeurs initiales indicatives, à adapter aux transitions. La pente de frottement résulte de Manning ; la pente locale du fond n’est utilisée que pour la condition normale aval.')
+    sig=troncon_signature(data,p)[:12]
+    if mode_label=='Hauteur normale aval (par scénario)':settings=('normal',None,None,float(cc),float(ce))
+    elif mode_label=='Cote d’eau commune imposée':
+        if lo>=hi:st.warning('Aucune plage altimétrique aval commune : choisir des cotes distinctes ou vérifier les profils.');return
+        h=st.number_input('Cote aval commune (m)',value=float(suggest),format='%.3f',key='gvf_h'+sig);settings=('cote',float(h),float(h),float(cc),float(ce));st.caption(f'Domaine topographique commun ouvert : {lo:.3f} à {hi:.3f} m (hors contraintes de régime).')
+    else:
+        c1,c2=st.columns(2);h1=c1.number_input('Cote aval avant (m)',value=float((min(a.z)+min(a.z[0],a.z[-1]))/2),format='%.3f',key='gvf_ha'+sig);h2=c2.number_input('Cote aval après (m)',value=float((min(b.z)+min(b.z[0],b.z[-1]))/2),format='%.3f',key='gvf_hb'+sig);settings=('cote',float(h1),float(h2),float(cc),float(ce));st.warning('Les différences de cote incluent l’effet des conditions aval distinctes.')
+    signature=gvf_signature(data,p,settings)
+    if st.button('Calculer les lignes d’eau',type='primary',key='gvf_run'):
+        state.pop('gvf12result',None)
+        try:
+            with st.spinner('Résolution des équations d’énergie…'):state.gvf12result=(signature,settings,gvf_compare(data,p,settings))
+        except ValueError as e:st.error(str(e))
+    saved=state.get('gvf12result')
+    if not saved or saved[0]!=signature:st.info('Lancer le calcul pour les paramètres actuels.');return
+    rows,delta=saved[2];valid=rows['État']=='OK';n=int(valid.sum());res=rows['Résidu énergie (m)'].abs().dropna();maxres=res.max() if len(res) else np.nan
+    c=st.columns(3);c[0].metric('Sections-scénarios résolues',f'{n}/{len(rows)}');c[1].metric('Fr global maximal',f'{rows["Froude global"].max():.3f}' if n else '—');c[2].metric('Résidu énergie maximal',f'{maxres:.2e} m' if np.isfinite(maxres) else '—')
+    if n<len(rows):st.warning('Calcul partiel : aucune interpolation au travers des sections non résolues ; l’échec aval bloque la remontée en amont.')
+    if n and rows['Froude global'].max()>.8:st.warning('Certaines sections sont proches du régime critique. Densifier et contrôler les profils et les conditions aux limites.')
+    st.plotly_chart(gvf_figure(rows,st.checkbox('Afficher les lignes de charge',True,key='gvf_energy')),width='stretch',key='gvf_fig')
+    st.caption('Les segments entre sections illustrent les résultats discrets ; aucune topographie intermédiaire ni solution continue n’est calculée.')
+    fig=go.Figure();fig.add_scatter(x=delta['PK (m)'],y=delta['Écart de cote (m)'],mode='lines+markers',connectgaps=False,line=dict(color='#087f85'));fig.add_hline(y=0,line_dash='dot');fig.update_layout(height=290,xaxis_title='PK (m)',yaxis_title='Après − avant (m)');st.plotly_chart(fig,width='stretch',key='gvf_delta')
+    st.plotly_chart(gvf_metrics(rows),width='stretch',key='gvf_metrics')
+    with st.expander('Résultats et contrôles par section',expanded=n<len(rows)):
+        st.dataframe(rows.round(6),hide_index=True,width='stretch');st.dataframe(delta.round(4),hide_index=True,width='stretch')
+    c1,c2=st.columns(2);c1.download_button('Exporter les lignes d’eau CSV',rows.to_csv(index=False,sep=';'),'lignes_eau.csv','text/csv');c2.download_button('Exporter le diagnostic longitudinal Excel',gvf_export(data,p,settings,saved[2]),'lignes_eau.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    st.warning(GVF_LIMITS)
+    with st.expander('Équations et précautions'):
+        st.latex(r'H_u=H_d+L\frac{S_{f,u}+S_{f,d}}2+C\left|\frac{V_d^2-V_u^2}{2g}\right|,\quad H=z_{eau}+\frac{V^2}{2g}')
+        st.latex(r'S_f=(Q/K)^2,\quad K=\sum_i A_iR_i^{2/3}/n_i')
+        st.write('Résolution par intervalles de cote sans franchir les sauts de connectivité ; seules les racines vérifiées avec Fr global < 0,98 sont retenues. Un balayage discret ne garantit pas de retrouver toutes les racines. Un Froude global ne garantit pas le régime de chaque sous-section.')
+        st.markdown('[Référence méthodologique USACE – équation d’énergie]('+GVF_REF+')')
+
+
+def v12_tests():
+    rows=[]
+    def check(name,v):rows.append({'Test':'V12 '+name,'Réussi':bool(v)})
+    s=default_profile();Q=20.;h=normal_stage(s,Q);L=100.;down_s=replace(s,z=tuple(np.array(s.z)-s.I*L));down=gvf_state(down_s,h-s.I*L,Q)
+    r=gvf_state(s,h,Q);check('Manning : Sf = pente en uniforme',np.isclose(r['sf'],s.I,rtol=1e-8));check('charge totale',np.isclose(r['E'],h+(Q/r['A'])**2/(2*G)))
+    up,hf,ht,res=gvf_step(s,down,Q,L);check('uniforme : hauteur analytique constante',abs(up['h']-h)<1e-7);check('uniforme : perte = pente × L',abs(hf-s.I*L)<1e-8);check('uniforme : transition nulle',ht<1e-8);check('résidu énergie',abs(res)<1e-8)
+    check('frottement positif',hf>0)
+    up2,*_=gvf_step(s,gvf_state(down_s,h-s.I*L+.4,Q),Q,L);check('remous : cote amont relevée',up2['h']>h)
+    check('remous : atténuation amont',up2['h']<h+.4)
+    for name,invalid in [('cote au fond',min(s.z)),('cote limite',min(s.z[0],s.z[-1]))]:
+        try:gvf_state(s,invalid,Q);ok=False
+        except ValueError:ok=True
+        check(name+' refusée',ok)
+    try:gvf_step(s,dict(down,fr=1.1),Q,L);ok=False
+    except ValueError:ok=True
+    check('régime torrentiel refusé',ok)
+    check('coefficient contraction',np.isclose(gvf_losses(dict(r,vh=.1),dict(r,vh=.3),L,.1,.3)[1],.02));check('coefficient expansion',np.isclose(gvf_losses(dict(r,vh=.3),dict(r,vh=.1),L,.1,.3)[1],.06))
+    sec=demo_troncon();data=dict(sections=sec,reference='Commun',source='Fictif',aligned=True);p={'Q':Q,'d50':20.,'tc':.045};settings=('cote',101.7,101.7,.1,.3);df,delta=gvf_compare(data,p,settings)
+    check('démo : dix sections résolues',len(df)==10 and df['État'].eq('OK').all());check('démo : condition aval imposée',np.allclose(df.groupby('Scénario').tail(1)['Cote eau (m)'],101.7));check('démo : résidus énergie',df['Résidu énergie (m)'].abs().max()<1e-6);check('charge décroissante vers aval',all((np.diff(d['Charge totale (m)'])<=1e-7).all() for _,d in df.groupby('Scénario')))
+    fail=gvf_profile(sec,'avant',Q,'cote',99.6);check('échec aval : amont non imputé',fail['Cote eau (m)'].isna().all())
+    try:gvf_compare(dict(data,aligned=False),p,settings);ok=False
+    except ValueError:ok=True
+    check('référentiel non confirmé refusé',ok)
+    check('signature change avec cote aval',gvf_signature(data,p,settings)!=gvf_signature(data,p,('cote',101.8,101.8,.1,.3)));check('signature change avec Q',gvf_signature(data,p,settings)!=gvf_signature(data,dict(p,Q=21.),settings))
+    check('export Excel lisible',len(pd.ExcelFile(io.BytesIO(gvf_export(data,p,settings,(df,delta)))).sheet_names)==4)
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -1873,8 +2108,8 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V11.0</span></div>',unsafe_allow_html=True)
-    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V12.0</span></div>',unsafe_allow_html=True)
+    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
     page=st.session_state.hr_page
@@ -1913,7 +2148,7 @@ def workspace():
         c2.button('Modifier la restauration',width='stretch',icon=':material/edit:',on_click=go_to,args=('Éditeur de restauration',),key='dashboardedit61')
         with st.expander('À propos du projet et limites scientifiques'):
             st.write('Projet universitaire – Master 2 Sciences de l’eau. Consultez la documentation pour les sources et hypothèses.')
-            st.write(LIMITS)
+            st.write(LIMITS);st.write(GVF_LIMITS)
             st.caption('Ne pas charger de données confidentielles sur cette application publique.')
     elif page=='Projet et topographie':
         st.header('Configurer le projet')
@@ -1978,6 +2213,8 @@ def workspace():
             fig.update_layout(height=650);fig.update_xaxes(title_text='Débit (m³/s)');st.plotly_chart(fig,width='stretch')
     elif page=='Tronçon V11':
         troncon_page(st,p,rev)
+    elif page=='Lignes eau V12':
+        gvf_page(st,p,rev)
     elif page=='Hydrologie':
         st.header('Hydrologie et sollicitation du lit majeur')
         st.caption('Comparaison sur les mêmes jours modélisables. Les moyennes journalières masquent les pointes de crue. Jours absents ≠ jours secs.')
@@ -2091,7 +2328,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -2113,6 +2350,7 @@ def workspace():
         except ValueError as e:st.warning(str(e))
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V12 :** module distinct de lignes d’eau permanentes fluviales, pas standards avec condition aval. '+GVF_LIMITS+' [Référence USACE]('+GVF_REF+').')
         st.markdown('**V11 :** diagnostic de sections indépendantes à débit commun, PK croissant de l’amont vers l’aval. Pas de ligne d’eau non uniforme. Volumes par moyenne des aires aux extrémités si repères communs et emprises identiques avant/après. [Méthode FHWA](https://highways.fhwa.dot.gov/federal-lands/pddm/dpg/earthwork-design).')
         st.markdown('**V10 :** subdivision de la débitance des banquettes horizontales internes surélevées ; recherche des racines par intervalles de cote sans traverser les sauts de connectivité. Une ambiguïté détectée entraîne un refus, non une interpolation forcée. Le balayage numérique ne garantit pas de détecter toutes les racines d’un profil complexe. Couverture des observations et du domaine commun séparées ; sauvegarde JSON version 2 et exports groupés.')
         st.markdown('**V9 :** calage exploratoire de Manning par facteur commun avec contrôle sur des débits distincts ; Monte-Carlo apparié à distributions uniformes supposées ; comparaison de variantes à paramètres globaux identiques. Aucun calage terrain n’a été réalisé sur les démonstrations. [Référence USACE sur le calage](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/performing-a-1d-unsteady-flow-analysis/calibration-of-unsteady-flow-models).')
@@ -2122,7 +2360,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
