@@ -16,7 +16,7 @@ def navigation16(st,page,go_to):
     en=language=='English'
     st.sidebar.caption('WORKSPACE' if en else 'ESPACE DE TRAVAIL')
     mode=st.sidebar.radio('Mode' if en else 'Mode d’utilisation',['Débutant','Expert'],format_func=lambda x:'Beginner' if en and x=='Débutant' else x,horizontal=True,key='hr16_mode',index=0)
-    st.sidebar.caption('English navigation and guide; detailed scientific tools remain in French.' if en else 'Expert : tous les modules. Le mode débutant simplifie uniquement la navigation.')
+    st.sidebar.caption('English navigation; scientific tools in French.' if en else 'Mode expert : tous les outils scientifiques.')
     for title,icon,items in NAV16:
         active=any(x[0]==page for x in items)
         with st.sidebar.expander(EN20.get(title,title) if en else title,expanded=active,icon=':material/'+icon+':'):
@@ -64,34 +64,9 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon='🌿',layout='wide',menu_items={'About':'FluvioRestore V20 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
-    st.markdown('''<style>
-    .block-container{padding-top:2rem;padding-bottom:2rem;max-width:1260px}
-    [data-testid="stSidebar"]{border-right:1px solid rgba(120,150,150,.25)}
-    [data-testid="stSidebar"] [data-testid="stVerticalBlock"]{gap:.35rem}
-    [data-testid="stSidebar"] button{justify-content:flex-start;text-align:left;border-radius:8px;min-height:36px;font-weight:500;}
-    [data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] [data-testid="stBaseButton-primary"]{background:#176e72;color:#fff;border:1px solid #176e72}
-    [data-testid="stSidebar"] button[kind="tertiary"]:hover,[data-testid="stSidebar"] [data-testid="stBaseButton-tertiary"]:hover{background:rgba(23,110,114,.10);color:#168084}
-    [data-testid="stMetric"]{border:1px solid rgba(120,150,150,.30);border-radius:10px;padding:12px 16px;min-height:96px;}
-    [data-testid="stMetricValue"]{font-size:1.55rem;font-weight:650}
-    .hrhero{display:flex;align-items:center;gap:14px;background:#123c43;color:white;border-radius:12px;padding:12px 20px;margin-bottom:6px;min-height:78px}
-    .hrhero svg{flex:0 0 42px}.hrhero .hrbrand{font-size:1.5rem;font-weight:720;line-height:1.2;color:white}
-    .hrhero .hrsub{font-size:.83rem;color:#c1e3df;line-height:1.45;margin-top:3px}
-    .hrhero .hrversion{margin-left:auto;font-size:.74rem;white-space:nowrap;color:#c1e3df;border:1px solid #497278;border-radius:6px;padding:4px 8px}
-    .hrsection{font-size:1.55rem;font-weight:680;line-height:1.25;margin:0 0 4px;}
-    /* Les titres occupent leur propre hauteur : pas de marges qui débordent sur les widgets. */
-    [data-testid="stSidebar"] .hrnavtitle{
-        display:block;box-sizing:border-box;font-size:.76rem;font-weight:750;
-        letter-spacing:.075em;text-transform:uppercase;color:inherit;opacity:1;
-        line-height:1.45;margin:0;padding:8px 0 10px;overflow-wrap:normal;
-    }
-    [data-testid="stSidebar"] .hrnavtitle.hrnavdivider{
-        border-top:1px solid rgba(120,150,150,.36);padding-top:18px;padding-bottom:12px;
-    }
-    div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
-    @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
-    </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M6 4 C42 -2 48 17 26 24 S1 39 44 47" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M10 19 Q0 6 6 3 Q19 5 10 19 M33 37 Q45 23 49 29 Q47 42 33 37" fill="#aed5a5"/></svg><div><div class="hrbrand">FluvioRestore</div><div class="hrsub">Comprendre, modéliser et restaurer les cours d’eau</div></div><span class="hrversion">V20.0</span></div>',unsafe_allow_html=True)
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V21 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
+    st.markdown(CSS21,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
     def go_to(target):st.session_state.hr_page=target
     page=st.session_state.hr_page
@@ -105,6 +80,7 @@ def workspace():
         for k in list(st.session_state.keys()):
             if k.startswith('hm14base'):st.session_state.pop(k,None)
     navigation16(st,page,go_to)
+    if page!='Accueil':breadcrumb21(st,page)
     if page=='Mode historique V5.2':
         st.caption('Version historique conservée ; les réglages de ce mode restent indépendants du projet courant.')
         application(); return
@@ -126,42 +102,15 @@ def workspace():
     elif page=='Assistant V16':
         wizard16(st,p)
     elif page=='Accueil':
-        welcome20(st,go_to)
-        st.markdown('<div class="hrsection">Tableau de bord / Dashboard</div>' if st.session_state.get('fr20_language')=='English' else '<div class="hrsection">Tableau de bord</div>',unsafe_allow_html=True)
-        st.caption(f"Comparaison des scénarios de restauration · {p['nom']} · Q = {Q:g} m³/s · D50 = {d50:g} mm")
-        df=None
-        try:
-            df=compare(a,b,Q,d50,tc)
-        except ValueError as e:
-            st.warning('Comparaison non disponible : '+str(e))
-        h=float(df.loc['Cote eau (m)','Après']) if df is not None else None
-        st.plotly_chart(dashboard_fig(a,b,h),width='stretch',key='dashboard61',config={'displaylogo':False,'responsive':True})
-        if df is not None:
-            cols=st.columns(2)
-            for col,k,label,unit in [(cols[0],'Vitesse moyenne (m/s)','Vitesse moyenne','m/s'),(cols[1],'Section active (m²)','Section active','m²')]:
-                before=float(df.loc[k,'Avant']); after=float(df.loc[k,'Après']); var=float(df.loc[k,'Variation (%)'])
-                delta=f'{var:+.1f} % par rapport à avant' if np.isfinite(var) else 'Variation non définie'
-                col.metric(label,f'{after:.2f} {unit}',delta=delta,delta_color='off',help=f'Avant : {before:.2f} {unit}. Valeur calculée pour le projet courant.')
-            st.caption('Valeurs calculées à partir des profils et du débit du projet courant. Eau représentée pour le scénario après restauration.')
-            if st.button('Préparer le diagnostic PDF',key='dashprepare16',type='primary',width='stretch',icon=':material/download:'):
-                with st.spinner('Préparation du rapport…'):st.session_state['dashpdf16']=(scientific_signature(p),report_pdf(p,df))
-            saved_pdf=st.session_state.get('dashpdf16')
-            if saved_pdf and saved_pdf[0]==scientific_signature(p):st.download_button('Télécharger le diagnostic PDF',saved_pdf[1],'diagnostic_fluviorestore.pdf','application/pdf',key='dashboardpdf61',on_click='ignore')
-        st.button('Créer un nouveau projet avec l’assistant',icon=':material/add:',on_click=go_to,args=('Assistant V16',),key='wizardhome16')
-        c1,c2=st.columns(2)
-        c1.button('Configurer mon projet',width='stretch',icon=':material/settings:',on_click=go_to,args=('Projet et topographie',),key='dashboardproject61')
-        c2.button('Modifier la restauration',width='stretch',icon=':material/edit:',on_click=go_to,args=('Éditeur de restauration',),key='dashboardedit61')
-        with st.expander('À propos du projet et limites scientifiques'):
-            st.write('Projet universitaire – Master 2 Sciences de l’eau. Consultez la documentation pour les sources et hypothèses.')
-            st.write(LIMITS);st.write(GVF_LIMITS)
-            st.caption('Ne pas charger de données confidentielles sur cette application publique.')
+        welcome21(st,go_to)
+        project_dashboard21(st,p,go_to)
     elif page=='Projet et topographie':
         st.header('Configurer le projet')
         st.caption('Le nom du projet, Q, D50 et le seuil de Shields sont modifiables dans la barre latérale, rubrique Paramètres du projet.')
         for col,k,after in zip(st.columns(2),['avant','apres'],[False,True]):
             with col:
                 st.subheader('Après restauration' if after else 'Avant restauration'); s=p[k]
-                st.plotly_chart(reach_fig(s),width='stretch',key='current'+k);st.caption(s.source)
+                chart21(st,reach_fig(s),width='stretch',key='current'+k);st.caption(s.source)
                 mode=st.selectbox('Source',['Profil actuel','Synthétique simple','Irrégulier fictif','Importer CSV'],key='source6'+k)
                 candidate=s
                 if mode=='Synthétique simple':candidate=default_profile(after)
@@ -197,7 +146,7 @@ def workspace():
             st.caption('Valeurs après intervention et variation par rapport à l’état initial ; aucune couleur ne signifie un bénéfice écologique.')
             for col,s,res,name in zip(st.columns(2),[a,b],r,['Avant','Après']):
                 with col:
-                    st.subheader(name); fig=reach_fig(s,res['Cote eau (m)']);fig.update_xaxes(range=[min(a.x[0],b.x[0]),max(a.x[-1],b.x[-1])]);fig.update_yaxes(range=[min(min(a.z),min(b.z)),max(max(a.z),max(b.z))]); st.plotly_chart(fig,width='stretch',key='diag'+name)
+                    st.subheader(name); fig=reach_fig(s,res['Cote eau (m)']);fig.update_xaxes(range=[min(a.x[0],b.x[0]),max(a.x[-1],b.x[-1])]);fig.update_yaxes(range=[min(min(a.z),min(b.z)),max(max(a.z),max(b.z))]); chart21(st,fig,width='stretch',key='diag'+name)
             st.dataframe(d.round(3),width='stretch');st.caption('Échelles communes. Une cote est comparable uniquement si le référentiel vertical est commun. Dans les exports généraux, l’écart de cote absolue est masqué par précaution. Puissance spécifique = ρgQI / largeur active.')
         except ValueError as e:st.warning(str(e))
         if st.checkbox('Visualiser la relation cote / débit et les transitions',value=False):
@@ -206,7 +155,7 @@ def workspace():
                 exact,segments=stage_brackets(sec);xx=[];yy=[]
                 for l,r,ql,qr in segments:xx.extend([ql,qr,None]);yy.extend([l,r,None])
                 fig.add_scatter(x=xx,y=yy,name=name,mode='lines',line=dict(color=COLORS[name]))
-            fig.update_layout(xaxis_title='Q (m³/s)',yaxis_title='Cote (m)',height=370);st.plotly_chart(fig,width='stretch');st.caption('Courbe théorique en régime uniforme, branches tracées séparément aux transitions. Plusieurs solutions détectées : calcul refusé.')
+            fig.update_layout(xaxis_title='Q (m³/s)',yaxis_title='Cote (m)',height=370);chart21(st,fig,width='stretch');st.caption('Courbe théorique en régime uniforme, branches tracées séparément aux transitions. Plusieurs solutions détectées : calcul refusé.')
         if st.checkbox('Calculer les courbes multi-débits',value=False):
             fig=make_subplots(rows=2,cols=2,subplot_titles=['Profondeur maximale','Vitesse moyenne','Contrainte mineure','Part du lit majeur']);metrics=['Hauteur max (m)','Vitesse moyenne (m/s)','Contrainte mineure (Pa)','Débit majeur total (%)']
             for s,name in [(a,'Avant'),(b,'Après')]:
@@ -217,7 +166,7 @@ def workspace():
                 frame=pd.DataFrame(rows)
                 for i,k in enumerate(metrics):
                     if k in frame:fig.add_scatter(x=frame.Q,y=frame[k],name=name,legendgroup=name,showlegend=i==0,line=dict(color=COLORS[name]),row=i//2+1,col=i%2+1)
-            fig.update_layout(height=650);fig.update_xaxes(title_text='Débit (m³/s)');st.plotly_chart(fig,width='stretch')
+            fig.update_layout(height=650);fig.update_xaxes(title_text='Débit (m³/s)');chart21(st,fig,width='stretch')
     elif page=='Tronçon V11':
         troncon_page(st,p,rev)
     elif page=='Cartographie V15':
@@ -274,8 +223,8 @@ def workspace():
             if len(d)>3653 or (d.date.max()-d.date.min()).days>3653:st.error('Maximum 3653 observations quotidiennes sur une période de dix ans.');return
             cv=coverage(d,start,end);cols=st.columns(3);cols[0].metric('Jours observés',f'{len(d)}/{cv["Jours attendus"]}');cols[1].metric('Couverture des observations',f'{cv["Couverture observations (%)"]:.1f} %');cols[2].metric('Jours manquants',cv['Jours manquants']);st.caption(f'Période étudiée : {start:%d/%m/%Y} – {end:%d/%m/%Y} · {source}')
             if cv['Couverture observations (%)']<90:st.warning('Chronique incomplète : les fréquences observées ne représentent pas nécessairement toute la période.')
-            fig=go.Figure(go.Scatter(x=d.date,y=d.Q,name='Débit',line=dict(color='#087f85')));fig.update_layout(yaxis_title='Q (m³/s)',height=300);st.plotly_chart(fig,width='stretch')
-            qs=np.sort(d.Q.to_numpy())[::-1];fig=go.Figure(go.Scatter(x=100*np.arange(1,len(qs)+1)/(len(qs)+1),y=qs,line=dict(color='#087f85')));fig.update_layout(xaxis_title='Fréquence de dépassement empirique (%)',yaxis_title='Débit (m³/s)',height=300);st.plotly_chart(fig,width='stretch')
+            fig=go.Figure(go.Scatter(x=d.date,y=d.Q,name='Débit',line=dict(color='#087f85')));fig.update_layout(yaxis_title='Q (m³/s)',height=300);chart21(st,fig,width='stretch')
+            qs=np.sort(d.Q.to_numpy())[::-1];fig=go.Figure(go.Scatter(x=100*np.arange(1,len(qs)+1)/(len(qs)+1),y=qs,line=dict(color='#087f85')));fig.update_layout(xaxis_title='Fréquence de dépassement empirique (%)',yaxis_title='Débit (m³/s)',height=300);chart21(st,fig,width='stretch')
             key=hashlib.sha256(json.dumps({'avant':asdict(a),'apres':asdict(b),'d50':d50,'tc':tc},sort_keys=True).encode()+d.to_csv(index=False).encode()+str((start,end,source)).encode()).hexdigest()
             if st.button('Calculer la comparaison hydrologique',type='primary'):
                 with st.spinner('Calcul des jours modélisables…'):
@@ -287,10 +236,10 @@ def workspace():
                 freq=st.radio('Regroupement',['Annuel','Mensuel'],horizontal=True);stats=period_stats(out,freq=='Mensuel');st.dataframe(stats.round(2),width='stretch')
                 fig=go.Figure()
                 for name in ['Avant','Après']:fig.add_bar(x=stats.Période,y=stats[name+' majeur (%)'],name=name,marker_color=COLORS[name])
-                fig.update_layout(barmode='group',yaxis_title='Jours de sollicitation (%) — domaine commun',height=350);st.plotly_chart(fig,width='stretch')
+                fig.update_layout(barmode='group',yaxis_title='Jours de sollicitation (%) — domaine commun',height=350);chart21(st,fig,width='stretch')
                 fig=go.Figure()
                 for name in ['Avant','Après']:fig.add_bar(x=stats.Période,y=stats[name+' mobilité (%)'],name=name,marker_color=COLORS[name])
-                fig.update_layout(barmode='group',yaxis_title='Mobilité indicative (%) — domaine commun',height=320);st.plotly_chart(fig,width='stretch')
+                fig.update_layout(barmode='group',yaxis_title='Mobilité indicative (%) — domaine commun',height=320);chart21(st,fig,width='stretch')
                 ev=episodes(out);st.subheader('Épisodes de sollicitation observés');st.caption('Une journée absente ou non modélisable coupe un épisode : durées minimales observées, non durées réelles de crue.');st.dataframe(ev,hide_index=True,width='stretch');st.download_button('Épisodes CSV',ev.to_csv(index=False,sep=';'),'episodes.csv')
                 st.download_button('Bilan CSV',stats.to_csv(index=False,sep=';'),'bilan_commun.csv');st.download_button('Chronique CSV',out.to_csv(index=False,sep=';'),'chronique_commun.csv')
     elif page=='Sédiments et sensibilité':
@@ -332,7 +281,7 @@ def workspace():
                     c=st.columns(3);c[0].metric('Biais (m)',f'{e.mean():.3f}');c[1].metric('RMSE (m)',f'{np.sqrt(np.mean(e**2)):.3f}');c[2].metric('MAE (m)',f'{np.mean(abs(e)):.3f}')
                     fig=go.Figure()
                     for k,nm in [('Cote observée (m)','Observé'),('Cote calculée (m)','Calculé')]:fig.add_scatter(x=res['Q (m³/s)'],y=res[k],name=nm,mode='markers')
-                    fig.update_layout(xaxis_title='Q (m³/s)',yaxis_title='Cote (m)',height=380);st.plotly_chart(fig,width='stretch')
+                    fig.update_layout(xaxis_title='Q (m³/s)',yaxis_title='Cote (m)',height=380);chart21(st,fig,width='stretch')
                 st.dataframe(res.round(3),width='stretch');st.download_button('Exporter les résidus',res.to_csv(index=False,sep=';'),'mesures_comparaison.csv')
             except Exception as e:st.error(str(e))
     elif page=='Science V9':
@@ -396,6 +345,7 @@ def workspace():
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
         st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
         st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
+        st.markdown('**V21 :** nouvelle identité graphique, accueil illustré, cartes de navigation, comparaisons relatives côte à côte, schémas de principe et logo dans le PDF. Aucun changement de modèle physique.')
         st.markdown('**V19 :** vérification numérique indépendante et comparaison aux références externes. '+VALID19_LIMITS+' [Référence USACE]('+VALID19_REF+').')
         st.markdown('**V18 :** transport potentiel et diversité hydraulique à partir des états V17, seuils échantillonnés et gradients de capacité. '+SED18_LIMITS+' [MPM]('+SED18_REF_MPM+') · [Engelund-Hansen]('+SED18_REF_EH+').')
         st.markdown('**V17 :** module indépendant de pas standards avec alpha variable, rugosités par zone, apports, courbe de tarage et calage exploratoire. '+LIMITS17)
@@ -414,7 +364,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests20();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests21();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -483,11 +433,11 @@ def advanced_page17(st,p,rev):
     rows=result[2];cfg=result[1];st.caption('Résultats des derniers réglages validés ; toute modification du formulaire doit être recalculée.')
     q=st.selectbox('Débit amont à afficher',list(rows.Q_amont.unique()),key='qshow17'+key);r=rows[rows.Q_amont==q];valid=r['État']=='OK';c=st.columns(3);c[0].metric('Sections résolues',f'{valid.sum()}/{len(r)}');c[1].metric('Alpha maximal',f'{r.Alpha.max():.3f}' if valid.any() else '—');c[2].metric('Débit aval (m³/s)',f'{r["Débit (m³/s)"].max():.2f}')
     if not valid.all():st.warning('Solution partielle : les sections non résolues sont signalées ; aucune interpolation à travers ces échecs.')
-    st.plotly_chart(gvf_figure(r),width='stretch');fig=make_subplots(rows=2,cols=2,subplot_titles=['Coefficient alpha','Débit','Froude global','Vitesse moyenne'])
+    chart21(st,gvf_figure(r),width='stretch');fig=make_subplots(rows=2,cols=2,subplot_titles=['Coefficient alpha','Débit','Froude global','Vitesse moyenne'])
     for name,color in COLORS.items():
         v=r[r['Scénario']==name]
         for j,k in enumerate(['Alpha','Débit (m³/s)','Froude global','Vitesse (m/s)']):fig.add_scatter(x=v['PK (m)'],y=v[k],name=name,legendgroup=name,showlegend=j==0,line=dict(color=color),mode='lines+markers',row=j//2+1,col=j%2+1)
-    fig.update_xaxes(title_text='PK (m)');fig.update_layout(height=490);st.plotly_chart(fig,width='stretch')
+    fig.update_xaxes(title_text='PK (m)');fig.update_layout(height=490);chart21(st,fig,width='stretch')
     st.dataframe(r.round(6),hide_index=True,width='stretch');st.download_button('Exporter les résultats V17 (CSV)',rows.to_csv(index=False,sep=';'),'hydraulique_v17.csv',on_click='ignore');st.download_button('Exporter les hypothèses V17',json.dumps(cfg,ensure_ascii=False,indent=2),'hypotheses_v17.json',on_click='ignore')
     with st.expander('Sensibilité à l’espacement des sections'):
         w=st.radio('Scénario',['avant','apres'],format_func=str.capitalize,key='convw17')
@@ -536,7 +486,7 @@ def sediment_page18(st,p,rev):
         f=guarded_upload16(st,'Courbe granulométrique CSV',type='csv',key='graincurve18'+key)
         if f:
             try:
-                c=pd.read_csv(f,sep=None,engine='python');d=sediment_curve18(c);st.write({k:round(float(v),3) for k,v in zip(HM_GRAINS,d)});fig=go.Figure(go.Scatter(x=c.diametre_mm,y=c.passant_pct,mode='lines+markers'));fig.update_layout(xaxis_type='log',xaxis_title='Diamètre (mm)',yaxis_title='Passant cumulé (%)',height=280);st.plotly_chart(fig,width='stretch')
+                c=pd.read_csv(f,sep=None,engine='python');d=sediment_curve18(c);st.write({k:round(float(v),3) for k,v in zip(HM_GRAINS,d)});fig=go.Figure(go.Scatter(x=c.diametre_mm,y=c.passant_pct,mode='lines+markers'));fig.update_layout(xaxis_type='log',xaxis_title='Diamètre (mm)',yaxis_title='Passant cumulé (%)',height=280);chart21(st,fig,width='stretch')
             except (ValueError,TypeError,KeyError) as e:st.error(str(e))
     with st.form('sedform18'+key):
         st.subheader('Matériaux par section et scénario')
@@ -562,11 +512,11 @@ def sediment_page18(st,p,rev):
     if not ok.all():st.warning('Certaines capacités sont indisponibles : consulter la colonne État transport. Une valeur manquante n’est pas un transport nul.')
     tabs=st.tabs(['Mobilité et transport','Seuils de débit','Gradients et comparaison','Diversité hydraulique','Données et exports'])
     with tabs[0]:
-        st.plotly_chart(hm_figure(d,['Shields D50 / seuil','Contrainte granulaire (Pa)','Puissance spécifique (W/m²)']),width='stretch')
+        chart21(st,hm_figure(d,['Shields D50 / seuil','Contrainte granulaire (Pa)','Puissance spécifique (W/m²)']),width='stretch')
         fig=go.Figure()
         for (law,sc),_ in d[ok].groupby(['Loi','Scénario']):
             a=d[d.Scénario==sc].sort_values('PK (m)');fig.add_scatter(x=a['PK (m)'],y=a['Capacité (kg/s)'].where(a.Loi.eq(law)&a['État transport'].eq('OK')),name=f'{sc} · {law}',mode='markers',connectgaps=False)
-        fig.update_layout(xaxis_title='PK (m)',yaxis_title='Capacité potentielle (kg/s)',height=380);st.plotly_chart(fig,width='stretch');st.caption('Lois et types de charge distincts ; ne pas sommer les capacités entre sections ou comparer charriage et charge totale.')
+        fig.update_layout(xaxis_title='PK (m)',yaxis_title='Capacité potentielle (kg/s)',height=380);chart21(st,fig,width='stretch');st.caption('Lois et types de charge distincts ; ne pas sommer les capacités entre sections ou comparer charriage et charge totale.')
         st.dataframe(d[['Section','Scénario','Loi','Type de charge','État','État transport','Capacité (kg/s)','Shields D16 / seuil','Shields D50 / seuil','Shields D84 / seuil']].round(5),hide_index=True,width='stretch')
     with tabs[1]:
         st.caption('Premier débit amont testé atteignant le seuil, pas un débit critique exact. Les apports latéraux restent ceux du calcul V17.')
@@ -574,12 +524,12 @@ def sediment_page18(st,p,rev):
         sec=st.selectbox('Section à examiner',[x['section'] for x in ss],key='sedsec18'+key);fig=go.Figure()
         for name,color in COLORS.items():
             a=rows[(rows.Section==sec)&(rows.Scénario==name)].sort_values('Q_amont');fig.add_scatter(x=a.Q_amont,y=a['Shields D50 / seuil'],mode='lines+markers',name=name,line=dict(color=color),connectgaps=False)
-        fig.add_hline(y=1,line_dash='dot');fig.update_layout(xaxis_title='Q amont (m³/s)',yaxis_title='Shields D50 / seuil',height=340);st.plotly_chart(fig,width='stretch')
+        fig.add_hline(y=1,line_dash='dot');fig.update_layout(xaxis_title='Q amont (m³/s)',yaxis_title='Shields D50 / seuil',height=340);chart21(st,fig,width='stretch')
     with tabs[2]:
         st.subheader('Gradients longitudinaux de capacité');st.dataframe(sed18_gradients(d).round(6),hide_index=True,width='stretch');st.caption('Capacité aval moins capacité amont ; ce gradient ne prédit pas l’érosion ou le dépôt effectif. Pas de bilan sédimentaire réel sans flux entrants et sortants mesurés ou modélisés.')
         st.subheader('Comparaison multicritère avant/après');st.dataframe(sed18_paired(d).round(5),hide_index=True,width='stretch');st.caption('Pas de score global : interpréter les écarts selon les objectifs du projet.')
     with tabs[3]:
-        st.plotly_chart(hm_figure(d,['Débit majeur (%)','Surface dans les plages (%)','CV vitesse panneaux']),width='stretch')
+        chart21(st,hm_figure(d,['Débit majeur (%)','Surface dans les plages (%)','CV vitesse panneaux']),width='stretch')
         if not parts.empty:
             a=parts[parts.Q_amont==q];classes=a.groupby(['Section','Scénario','Classe hydraulique'],as_index=False)['Section active (m²)'].sum();classes['Part de section (%)']=100*classes['Section active (m²)']/classes.groupby(['Section','Scénario'])['Section active (m²)'].transform('sum');st.dataframe(classes.round(3),hide_index=True,width='stretch')
         st.caption('Classes indicatives profondeur-vitesse par panneau. Le débit majeur représente une sollicitation hydraulique, pas une preuve de connexion longitudinale du lit majeur.')
@@ -616,7 +566,7 @@ def validation_page19(st,p,rev):
             b,d=state['benchmark19'];st.metric('Cas réussis',f'{b.Réussi.sum()}/{len(b)}');st.dataframe(b,width='stretch',hide_index=True)
             fig=go.Figure()
             for name,g in d.groupby('Cas',sort=False):fig.add_scatter(x=g['PK (m)'],y=g['Résidu (m)']*1000,mode='lines+markers',name=name)
-            fig.update_layout(xaxis_title='PK (m)',yaxis_title='FluvioRestore − référence (mm)');st.plotly_chart(fig,use_container_width=True,key='bench19plot')
+            fig.update_layout(xaxis_title='PK (m)',yaxis_title='FluvioRestore − référence (mm)');chart21(st,fig,use_container_width=True,key='bench19plot')
             st.download_button('Exporter les cas de référence CSV',b.to_csv(index=False),'cas_reference_v19.csv',on_click='ignore');st.download_button('Exporter les profils de référence CSV',d.to_csv(index=False),'profils_reference_v19.csv',on_click='ignore')
     with tab2:
         tr=state.get('troncon11');adv=current17(tr,p,state)
@@ -647,7 +597,7 @@ def validation_page19(st,p,rev):
                 _,_,meta,(rows,stats)=saved;st.subheader('Dernière comparaison calculée');st.caption(meta['type']+' · '+meta['source']);st.dataframe(stats,width='stretch',hide_index=True);st.dataframe(rows,width='stretch',hide_index=True)
                 paired=rows[rows.appariement.eq('Contrôle')]
                 if len(paired):
-                    fig=go.Figure(go.Scatter(x=paired.cote_m,y=paired.modele_m,mode='markers',text=paired.section,name='Contrôles'));lo=min(paired.cote_m.min(),paired.modele_m.min());hi=max(paired.cote_m.max(),paired.modele_m.max());fig.add_scatter(x=[lo,hi],y=[lo,hi],mode='lines',name='Identité');fig.update_layout(xaxis_title='Référence (m)',yaxis_title='FluvioRestore (m)');st.plotly_chart(fig,use_container_width=True,key='compare19plot')
+                    fig=go.Figure(go.Scatter(x=paired.cote_m,y=paired.modele_m,mode='markers',text=paired.section,name='Contrôles'));lo=min(paired.cote_m.min(),paired.modele_m.min());hi=max(paired.cote_m.max(),paired.modele_m.max());fig.add_scatter(x=[lo,hi],y=[lo,hi],mode='lines',name='Identité');fig.update_layout(xaxis_title='Référence (m)',yaxis_title='FluvioRestore (m)');chart21(st,fig,use_container_width=True,key='compare19plot')
                 st.download_button('Exporter la comparaison Excel',validation_excel19(saved),'validation_v19.xlsx',on_click='ignore');st.download_button('Exporter les appariements CSV',rows.to_csv(index=False),'appariements_v19.csv',on_click='ignore')
             elif state.get('result19'):st.warning('Comparaison obsolète : relancer le calcul.')
     with tab3:
@@ -656,19 +606,108 @@ def validation_page19(st,p,rev):
 
 
 
-def welcome20(st,go_to):
+CSS21 = """<style>
+:root {--fr-teal:#06464B;--fr-blue:#087BA5;--fr-green:#648D3D;--fr-sand:#C5AB7A;}
+.block-container{padding-top:2.1rem;padding-bottom:3rem;max-width:1500px;}
+[data-testid="stSidebar"]{border-right:1px solid rgba(100,141,61,.19)}
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"]{gap:.42rem}
+[data-testid="stSidebar"] button{justify-content:flex-start;text-align:left;border-radius:8px;min-height:34px;font-weight:550;}
+[data-testid="stSidebar"] button[kind="primary"],[data-testid="stSidebar"] [data-testid="stBaseButton-primary"],button[kind="primary"],[data-testid="stBaseButton-primary"]{background:#06464B!important;border-color:#06464B!important;color:white!important;}
+[data-testid="stSidebar"] button[kind="tertiary"]:hover,[data-testid="stSidebar"] [data-testid="stBaseButton-tertiary"]:hover{background:rgba(8,123,165,.10);color:inherit;}
+[data-testid="stMetric"]{border:1px solid rgba(100,141,61,.22);border-radius:13px;padding:13px 15px;min-height:100px;}
+[data-testid="stMetricValue"]{font-size:1.55rem;font-weight:680;}
+[data-testid="stVerticalBlockBorderWrapper"]{border-radius:14px;}
+[data-testid="stDataFrame"]{border-radius:10px;overflow:hidden;}
+[data-testid="stExpander"] details{border-radius:10px;}
+[data-testid="stSidebar"] .hrnavtitle{display:block;font-size:.73rem;font-weight:740;letter-spacing:.08em;text-transform:uppercase;line-height:1.45;margin:0;padding:9px 0;}
+[data-testid="stSidebar"] .hrnavdivider{border-top:1px solid rgba(100,141,61,.24);padding-top:15px;}
+.fr21-crumb{font-size:.77rem;letter-spacing:.045em;font-weight:650;opacity:.72;margin:0 0 10px;}
+.fr21-hero{position:relative;overflow:hidden;border-radius:20px;min-height:265px;padding:30px 34px 32px;background-color:#06464B;background-image:linear-gradient(90deg,rgba(5,45,48,.98) 0%,rgba(5,45,48,.88) 45%,rgba(5,45,48,.20) 100%),url('https://upload.wikimedia.org/wikipedia/commons/4/47/Meandering_river_aerial_photography.jpg');background-size:cover;background-position:center 55%;color:white;}
+.fr21-hero h1{font-size:clamp(1.7rem,3.2vw,3rem);line-height:1.12;letter-spacing:-.03em;color:white!important;margin:.55rem 0 .7rem;padding:0;max-width:760px;}
+.fr21-hero p{font-size:1rem;line-height:1.55;max-width:650px;color:#e0efed;margin:.25rem 0;}
+.fr21-hero .fr21-label{font-size:.72rem;letter-spacing:.13em;text-transform:uppercase;font-weight:700;color:#d9e8cb;}
+.fr21-hero .fr21-logo{width:min(360px,100%);height:auto;padding:8px 12px;background:white;border-radius:9px;display:block;margin-bottom:17px;}
+.fr21-cardhead{font-size:.74rem;letter-spacing:.07em;color:#087BA5;font-weight:700;text-transform:uppercase;margin-top:3px;}
+.fr21-note{font-size:.78rem;line-height:1.5;opacity:.82;}
+@media(max-width:700px){.block-container{padding-top:1.25rem}.fr21-hero{padding:21px 20px;min-height:250px;background-image:linear-gradient(90deg,rgba(5,45,48,.96),rgba(5,45,48,.67)),url('https://upload.wikimedia.org/wikipedia/commons/4/47/Meandering_river_aerial_photography.jpg')}.fr21-hero .fr21-logo{width:250px}}
+</style>"""
+
+
+def breadcrumb21(st,page):
     en=st.session_state.get('fr20_language')=='English'
-    st.title('Ecological river restoration' if en else 'Restauration écologique des cours d’eau')
-    st.write('FluvioRestore is an exploratory tool for river restoration, 1D hydraulics, hydrology, sediment mobility, GIS and scenario comparison.' if en else 'FluvioRestore est un outil de prédiagnostic pour la restauration écologique et hydromorphologique des cours d’eau : hydraulique 1D, hydrologie, sédiments, cartographie SIG et comparaison de scénarios.')
-    st.caption('Arthur ROCA · Master 2 Sciences de l’eau · V20.0 · '+('Public release candidate' if en else 'Version candidate à la diffusion publique'))
-    st.info('Exploratory modelling, not an engineering or ecological assessment. Field validation is still required.' if en else 'Modélisation exploratoire : les résultats ne remplacent ni une étude hydraulique réglementaire, ni un diagnostic écologique de terrain. La validation indépendante sur données réelles reste à réaliser.')
-    st.button('Getting started' if en else 'Guide de démarrage et exemples',key='homeguide20',on_click=go_to,args=('Guide V20',),type='primary')
+    for group,_,items in NAV16:
+        for target,label,_,_ in items:
+            if target==page:
+                group=EN20.get(group,group) if en else group;label=EN20.get(label,label) if en else label
+                st.markdown(f'<div class="fr21-crumb">FLUVIORESTORE &nbsp; / &nbsp; {group} &nbsp; / &nbsp; {label} &nbsp; · &nbsp; V{VERSION}</div>',unsafe_allow_html=True);return
+
+
+def welcome21(st,go_to):
+    en=st.session_state.get('fr20_language')=='English'
+    title='Understand, design and restore rivers.' if en else 'Comprendre, concevoir et restaurer les cours d’eau.'
+    sub='Explore restoration scenarios with 1D hydraulics, sediment indicators, hydrology and mapping.' if en else 'Explorez vos scénarios de restauration à partir de la topographie, de l’hydraulique 1D, de l’hydrologie et de la mobilité sédimentaire.'
+    label='River restoration · exploratory modelling' if en else 'Restauration fluviale · modélisation exploratoire'
+    st.markdown(f'<section class="fr21-hero"><img class="fr21-logo" src="data:image/png;base64,{LOGO_WHITE21}" alt="FluvioRestore"><div class="fr21-label">{label}</div><h1>{title}</h1><p>{sub}</p></section>',unsafe_allow_html=True)
+    st.caption('Photo illustrative (not a project result): Steve Hillebrand / USFWS, public domain.' if en else 'Photographie illustrative (pas un résultat de projet) : Steve Hillebrand / USFWS, domaine public. [Source](https://commons.wikimedia.org/wiki/File:Meandering_river_aerial_photography.jpg)')
+    cols=st.columns(3)
+    cols[0].button('New project' if en else 'Créer un projet',type='primary',icon=':material/add:',key='fr21new',width='stretch',on_click=go_to,args=('Assistant V16',))
+    cols[1].button('Restoration editor' if en else 'Ouvrir l’atelier',icon=':material/edit:',key='fr21edit',width='stretch',on_click=go_to,args=('Éditeur de restauration',))
+    cols[2].button('Getting started' if en else 'Guide & exemples',icon=':material/menu_book:',key='homeguide20',width='stretch',on_click=go_to,args=('Guide V20',))
+    st.caption('Arthur ROCA · V'+VERSION+' · '+('Exploratory prototype; field validation required.' if en else 'Prototype exploratoire ; validation indépendante sur le terrain nécessaire.'))
+
+
+def module_diagram21(kind):
+    shapes={
+    'topo':'<path d="M12 18 L52 18 L90 95 L222 95 L260 18 L308 18 L308 112 H12Z" fill="#DCC9A8"/><path d="M72 60 H240 L222 95 H90Z" fill="#81C6DA"/><path d="M12 18 H52 L90 95 H222 L260 18 H308" stroke="#8A7454" stroke-width="3" fill="none"/><path d="M90 95 V14 M222 95 V14" stroke="#66788A" stroke-dasharray="4 4"/>',
+    'atelier':'<path d="M12 26 H64 L104 92 H215 L255 26 H308 V112 H12Z" fill="#DCC9A8"/><path d="M12 26 H64 L104 92 H215 L255 26 H308" stroke="#66788A" stroke-width="2.5" fill="none" stroke-dasharray="5 4"/><path d="M12 26 H42 L78 92 H242 L278 26 H308" stroke="#087BA5" stroke-width="4" fill="none"/>',
+    'gis':'<path d="M26 -10 Q-8 43 114 42 T205 78 T278 130" stroke="#D8E9D1" stroke-width="66" fill="none"/><path d="M26 -10 Q-8 43 114 42 T205 78 T278 130" stroke="#087BA5" stroke-width="17" fill="none"/><path d="M28 11 L68 64 M128 12 L128 72 M175 73 L243 51 M237 96 L285 76" stroke="#B27C43" stroke-width="3"/>',
+    'hydro':'<path d="M20 24 L50 40 L95 43 L135 62 L180 69 L222 84 L300 102 V114 H20Z" fill="#DCC9A8"/><path d="M20 13 Q140 26 300 69 L300 102 L222 84 L180 69 L135 62 L95 43 L50 40 L20 24Z" fill="#81C6DA"/><path d="M20 13 Q140 26 300 69" stroke="#087BA5" stroke-width="3" fill="none"/><path d="M20 6 Q140 13 300 56" stroke="#648D3D" stroke-dasharray="5 4" stroke-width="2" fill="none"/>',
+    'sed':'<path d="M15 90 Q160 72 305 88 V114 H15Z" fill="#DCC9A8"/><path d="M15 18 H305 V85 Q160 70 15 85Z" fill="#D9EDF2"/><g fill="#9C8C70"><ellipse cx="60" cy="92" rx="15" ry="8"/><ellipse cx="112" cy="83" rx="11" ry="6"/><ellipse cx="190" cy="94" rx="19" ry="10"/><ellipse cx="255" cy="85" rx="13" ry="7"/></g><path d="M35 42 H124 L112 32 M124 42 L112 52 M165 42 H265 L253 32 M265 42 L253 52" stroke="#087BA5" stroke-width="3" fill="none"/>',
+    'check':'<path d="M36 17 V100 H300 M42 94 L280 19" stroke="#66788A" stroke-width="2" fill="none" stroke-dasharray="4 4"/><g fill="#087BA5"><circle cx="77" cy="79" r="5"/><circle cx="119" cy="68" r="5"/><circle cx="163" cy="55" r="5"/><circle cx="204" cy="40" r="5"/><circle cx="264" cy="24" r="5"/></g>'}
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="116" viewBox="0 0 320 116"><rect width="320" height="116" rx="8" fill="#F2F7F5"/>'+shapes[kind]+'</svg>'
+
+
+def project_dashboard21(st,p,go_to):
+    en=st.session_state.get('fr20_language')=='English';a,b=p['avant'],p['apres'];Q=p['Q'];d50=p['d50'];tc=p['tc']
+    st.subheader('Current project' if en else 'Votre projet en cours')
+    st.write(p['nom'])
+    cols=st.columns(3)
+    cols[0].metric('Débit / Flow' if en else 'Débit étudié',f'{Q:g} m³/s');cols[1].metric('D50',f'{d50:g} mm');cols[2].metric('Shields',f'{tc:g}')
+    df=None
+    try:df=compare(a,b,Q,d50,tc)
+    except ValueError as exc:st.warning('Comparaison non disponible : '+str(exc))
+    st.subheader('Before / after' if en else 'Comparaison avant / après')
+    for col,fig,scenario,profile in zip(st.columns(2),paired_profiles21(a,b,df),('Avant','Après'),(a,b)):
+        with col:
+            with st.container(border=True):
+                st.markdown('**'+scenario+' restauration**');chart21(st,fig,width='stretch',key='fr21home'+scenario);st.caption(profile.source)
+                if df is not None:
+                    l,r=st.columns(2);l.metric('Vitesse moyenne',f'{df.loc["Vitesse moyenne (m/s)",scenario]:.2f} m/s');r.metric('Section active',f'{df.loc["Section active (m²)",scenario]:.2f} m²')
+    st.caption('Échelles communes en x et en hauteur relative au minimum de chaque profil. Cela ne compare pas des cotes absolues. L’eau affichée correspond à la hauteur normale locale si résolue ; pas à une crue simulée.')
+    with st.expander('Diagnostic PDF et limites du projet'):
+        if df is not None:
+            if st.button('Préparer le diagnostic PDF',key='dashprepare16',type='primary',icon=':material/download:'):
+                with st.spinner('Préparation du rapport…'):st.session_state['dashpdf16']=(scientific_signature(p),report_pdf(p,df))
+            saved_pdf=st.session_state.get('dashpdf16')
+            if saved_pdf and saved_pdf[0]==scientific_signature(p):st.download_button('Télécharger le diagnostic PDF',saved_pdf[1],'diagnostic_fluviorestore.pdf','application/pdf',key='dashboardpdf61',on_click='ignore')
+        st.write(LIMITS);st.write(GVF_LIMITS)
+    st.subheader('Project workspace' if en else 'Les outils de votre étude')
+    cards=[('01 · Projet','Topographie','Importer ou modifier les profils en travers.','topo','Projet et topographie'),('02 · Restauration','Atelier de restauration','Comparer les interventions sur le profil transversal.','atelier','Éditeur de restauration'),('03 · Territoire','Cartographie SIG','Positionner les sections et géoréférencer le tronçon.','gis','Cartographie V15'),('04 · Modélisation','Hydraulique avancée','Calculer les lignes d’eau permanentes en régime fluvial.','hydro','Hydraulique V17'),('05 · Fonctionnement','Transport sédimentaire','Étudier la mobilité et la capacité potentielle de transport.','sed','Sédiments V18'),('06 · Vérification','Validation scientifique','Comparer les résultats à des références indépendantes.','check','Validation V19')]
+    for i in range(0,len(cards),3):
+        for col,(step,title,desc,kind,target) in zip(st.columns(3),cards[i:i+3]):
+            with col:
+                with st.container(border=True):
+                    st.image(module_diagram21(kind),use_container_width=True)
+                    st.markdown(f'<div class="fr21-cardhead">{step}</div>',unsafe_allow_html=True)
+                    st.markdown('**'+title+'**');st.caption(desc)
+                    st.button('Ouvrir le module',key='fr21card'+kind,icon=':material/arrow_forward:',width='stretch',on_click=go_to,args=(target,))
+    st.caption('Les dessins des cartes sont des schémas de principe, non des résultats de calcul. Les modules scientifiques détaillés sont en français.')
 
 
 def guide20(st,go_to):
     en=st.session_state.get('fr20_language')=='English'
     st.header('Getting started' if en else 'Guide de démarrage')
-    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V20 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V21 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
     if en:
         st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
 
@@ -698,6 +737,7 @@ def guide20(st,go_to):
     st.button('Reports & save' if en else 'Rapports & sauvegarde',key='guideexport20',on_click=go_to,args=('Exports et sauvegarde',))
     st.subheader('Data and privacy' if en else 'Données et confidentialité')
     st.markdown('Files and computations are processed on the public Streamlit host; project state is kept in the session. Save your JSON locally before closing or restarting. Do not upload personal, confidential or sensitive site information. External map services and Hub’Eau may receive map or hydrological requests. Hosting may retain technical logs; no specific retention period is guaranteed here.' if en else 'Les fichiers et calculs sont traités sur l’hébergement public Streamlit ; les projets sont conservés dans la session. Téléchargez votre JSON avant de fermer ou redémarrer. Ne transmettez pas de données personnelles, confidentielles ou de sites sensibles. Les services de fonds cartographiques et Hub’Eau peuvent recevoir des requêtes. L’hébergeur peut conserver des journaux techniques ; aucune durée de conservation particulière n’est garantie ici.')
+    st.caption('La photographie d’accueil est chargée depuis Wikimedia Commons ; le navigateur peut transmettre des informations techniques à ce service. Le fond de couleur reste disponible si la photo ne charge pas.')
     st.markdown('[Streamlit – Privacy policy](https://streamlit.io/privacy-policy) · [Hub’Eau](https://hubeau.eaufrance.fr/) · [IGN](https://www.ign.fr/)')
     st.subheader('Scientific limitations and feedback' if en else 'Limites scientifiques et retours')
     st.write('Steady 1D flow, potential sediment transport, no prediction of bed evolution or ecological response. Report a reproducible issue without confidential inputs.' if en else 'Écoulement 1D permanent, transport solide potentiel, sans prédiction d’évolution du fond ni de réponse biologique. Signaler les anomalies avec un exemple reproductible non confidentiel.')
