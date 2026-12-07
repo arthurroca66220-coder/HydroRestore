@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '6.0'
+VERSION = '6.1'
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
 LIMITS = ('Modèle 1D permanent et uniforme, non calibré. Pas de remous, de propagation de crue, '
           'de transport solide calculé ni de diagnostic biologique. Les profils de démonstration sont fictifs. '
@@ -862,19 +862,65 @@ def excel_export(p,df):
     return buf.getvalue()
 
 
+def dashboard_fig(a,b,h=None):
+    """Overlay of the current terrain profiles and the calculated active water area (after)."""
+    fig=go.Figure()
+    floor=min(min(a.z),min(b.z))-.25
+    xx=list(b.x); zz=list(b.z)
+    fig.add_trace(go.Scatter(x=xx+[xx[-1],xx[0],xx[0]],y=zz+[floor,floor,zz[0]],
+        fill='toself',fillcolor='rgba(151,124,88,.19)',mode='lines',line=dict(width=0),
+        hoverinfo='skip',showlegend=False))
+    if h is not None:
+        x=np.asarray(b.x); z=np.asarray(b.z)
+        wx=[]; wz=[]; sx=[]; sy=[]
+        for i in np.flatnonzero(active_segments(b,h)):
+            for (x1,x2),(z1,z2) in wet_segments(x[i:i+2],z[i:i+2],h):
+                wx.extend([x1,x1,x2,x2,x1,None]);wz.extend([h,z1,z2,h,h,None])
+                sx.extend([x1,x2,None]);sy.extend([h,h,None])
+        if wx:
+            fig.add_trace(go.Scatter(x=wx,y=wz,fill='toself',mode='lines',line=dict(width=0),
+                fillcolor='rgba(58,157,196,.46)',name='Eau active — après',hoverinfo='skip'))
+            fig.add_trace(go.Scatter(x=sx,y=sy,mode='lines',line=dict(color='#247fa6',width=2),showlegend=False,hoverinfo='skip'))
+    fig.add_scatter(x=a.x,y=a.z,name='Avant',mode='lines',line=dict(color='#778692',width=2.5,dash='dash'),hovertemplate='x : %{x:.2f} m<br>Cote : %{y:.2f} m<extra>Avant</extra>')
+    fig.add_scatter(x=b.x,y=b.z,name='Après',mode='lines',line=dict(color='#8b744f',width=3),hovertemplate='x : %{x:.2f} m<br>Cote : %{y:.2f} m<extra>Après</extra>')
+    fig.update_layout(height=310,margin=dict(l=50,r=18,t=10,b=60),
+        paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)',
+        xaxis=dict(title='Distance transversale (m)',gridcolor='rgba(130,150,155,.15)',zeroline=False),
+        yaxis=dict(title='Cote (m)',range=[floor,max(max(a.z),max(b.z),h if h is not None else floor)+.25],gridcolor='rgba(130,150,155,.15)',zeroline=False),
+        legend=dict(orientation='h',x=0,y=1.03,yanchor='bottom',font=dict(size=11)),hovermode='closest')
+    return fig
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
     st.markdown('''<style>
-    .block-container{padding-top:2rem;max-width:1350px}
-    [data-testid="stSidebar"]{border-right:1px solid #c9dada}
-    [data-testid="stMetric"]{border:1px solid #b8cfd1;border-radius:12px;padding:12px}
-    .hrhero{background:#123c43;color:white;border-radius:14px;padding:22px 28px;margin-bottom:20px}
-    .hrhero h1{font-size:2.1rem;margin:0;color:white}.hrhero p{margin:6px 0;color:#c1e3df}
+    .block-container{padding-top:2rem;padding-bottom:2rem;max-width:1260px}
+    [data-testid="stSidebar"]{border-right:1px solid rgba(120,150,150,.25)}
+    [data-testid="stSidebar"] [data-testid="stVerticalBlock"]{gap:.35rem}
+    [data-testid="stSidebar"] button{justify-content:flex-start;text-align:left;border-radius:8px;min-height:36px;font-weight:500;}
+    [data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] [data-testid="stBaseButton-primary"]{background:#176e72;color:#fff;border:1px solid #176e72}
+    [data-testid="stSidebar"] button[kind="tertiary"]:hover,[data-testid="stSidebar"] [data-testid="stBaseButton-tertiary"]:hover{background:rgba(23,110,114,.10);color:#168084}
+    [data-testid="stMetric"]{border:1px solid rgba(120,150,150,.30);border-radius:10px;padding:12px 16px;min-height:96px;}
+    [data-testid="stMetricValue"]{font-size:1.55rem;font-weight:650}
+    .hrhero{display:flex;align-items:center;gap:14px;background:#123c43;color:white;border-radius:12px;padding:12px 20px;margin-bottom:6px;min-height:78px}
+    .hrhero svg{flex:0 0 42px}.hrhero .hrbrand{font-size:1.5rem;font-weight:720;line-height:1.2;color:white}
+    .hrhero .hrsub{font-size:.83rem;color:#c1e3df;line-height:1.45;margin-top:3px}
+    .hrhero .hrversion{margin-left:auto;font-size:.74rem;white-space:nowrap;color:#c1e3df;border:1px solid #497278;border-radius:6px;padding:4px 8px}
+    .hrsection{font-size:1.55rem;font-weight:680;line-height:1.25;margin:0 0 4px;}
+    .hrnavtitle{font-size:.73rem;font-weight:650;letter-spacing:.08em;text-transform:uppercase;opacity:.65;margin:10px 0 3px}
+    div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
+    @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><h1>≈ HydroRestore</h1><p>Hydraulique · Hydromorphologie · Restauration fluviale &nbsp; | &nbsp; V6.0</p></div>',unsafe_allow_html=True)
-    st.sidebar.title('Espace de travail')
-    page=st.sidebar.radio('Navigation',['Accueil','Projet et topographie','Éditeur de restauration','Diagnostic hydraulique','Hydrologie','Sédiments et sensibilité','Mesures de terrain','Exports et sauvegarde','Documentation','Mode historique V5.2'],key='nav6')
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V6.1</span></div>',unsafe_allow_html=True)
+    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
+    if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
+    def go_to(target): st.session_state.hr_page=target
+    page=st.session_state.hr_page
+    st.sidebar.markdown('<div class="hrnavtitle">Espace de travail</div>',unsafe_allow_html=True)
+    for i,(target,label,icon) in enumerate(nav):
+        if i==7: st.sidebar.markdown('<div class="hrnavtitle">Restitution</div>',unsafe_allow_html=True)
+        st.sidebar.button(label,key='hrnav'+str(i),icon=':material/'+icon+':',width='stretch',type='primary' if target==page else 'tertiary',on_click=go_to,args=(target,))
     if page=='Mode historique V5.2':
         st.caption('Version historique conservée ; les réglages de ce mode ne sont pas ceux du projet V6.')
         application(); return
@@ -885,14 +931,30 @@ def workspace():
     st.sidebar.caption(p['nom']); st.sidebar.write(f'Q = **{Q:g} m³/s** · D50 = **{d50:g} mm**')
     st.sidebar.caption('Prototype scientifique exploratoire · Sans calibration terrain')
     if page=='Accueil':
-        st.title('Comparer, comprendre, explorer')
-        st.write('Construisez des scénarios de restauration d’un cours d’eau et examinez leurs effets hydrauliques et hydrosédimentaires à partir de profils en travers.')
-        cols=st.columns(3)
-        for c,title,body in zip(cols,['1 · Définir','2 · Simuler','3 · Restituer'],['Choisir un profil simple ou importer un levé x,z.','Modifier les berges, le chenal et les rugosités.','Comparer les résultats, analyser les débits et exporter le diagnostic.']):
-            with c: st.subheader(title);st.write(body)
-        st.plotly_chart(overlay_fig(a,b),width='stretch'); st.caption('Profils du projet courant. Les profils initiaux sont fictifs.')
-        st.info(LIMITS)
-        st.write('Projet universitaire – Master 2 Sciences de l’eau. Sources et hypothèses détaillées dans Documentation.')
+        st.markdown('<div class="hrsection">Tableau de bord</div>',unsafe_allow_html=True)
+        st.caption(f"Comparaison des scénarios de restauration · {p['nom']} · Q = {Q:g} m³/s · D50 = {d50:g} mm")
+        df=None
+        try:
+            df=compare(a,b,Q,d50,tc)
+        except ValueError as e:
+            st.warning('Comparaison non disponible : '+str(e))
+        h=float(df.loc['Cote eau (m)','Après']) if df is not None else None
+        st.plotly_chart(dashboard_fig(a,b,h),width='stretch',key='dashboard61',config={'displaylogo':False,'responsive':True})
+        if df is not None:
+            cols=st.columns(2)
+            for col,k,label,unit in [(cols[0],'Vitesse moyenne (m/s)','Vitesse moyenne','m/s'),(cols[1],'Section active (m²)','Section active','m²')]:
+                before=float(df.loc[k,'Avant']); after=float(df.loc[k,'Après']); var=float(df.loc[k,'Variation (%)'])
+                delta=f'{var:+.1f} % par rapport à avant' if np.isfinite(var) else 'Variation non définie'
+                col.metric(label,f'{after:.2f} {unit}',delta=delta,delta_color='off',help=f'Avant : {before:.2f} {unit}. Valeur calculée pour le projet courant.')
+            st.caption('Valeurs calculées à partir des profils et du débit du projet courant. Eau représentée pour le scénario après restauration.')
+            st.download_button('Exporter le diagnostic PDF',data=report_pdf(p,df),file_name='diagnostic_hydrorestore.pdf',mime='application/pdf',type='primary',icon=':material/download:',width='stretch',key='dashboardpdf61')
+        c1,c2=st.columns(2)
+        c1.button('Configurer mon projet',width='stretch',icon=':material/settings:',on_click=go_to,args=('Projet et topographie',),key='dashboardproject61')
+        c2.button('Modifier la restauration',width='stretch',icon=':material/edit:',on_click=go_to,args=('Éditeur de restauration',),key='dashboardedit61')
+        with st.expander('À propos du projet et limites scientifiques'):
+            st.write('Projet universitaire – Master 2 Sciences de l’eau. Consultez la documentation pour les sources et hypothèses.')
+            st.write(LIMITS)
+            st.caption('Ne pas charger de données confidentielles sur cette application publique.')
     elif page=='Projet et topographie':
         st.header('Configurer le projet')
         with st.form('general'+str(rev)):
