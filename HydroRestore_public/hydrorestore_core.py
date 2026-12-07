@@ -1,4 +1,4 @@
-"""FluvioRestore V21 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V22 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '21.0'
+VERSION = '22.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -3695,3 +3695,71 @@ def v21_tests():
     return pd.DataFrame(rows)
 
 def all_tests21():return pd.concat([all_tests20(),v21_tests()],ignore_index=True)
+
+
+# --- V22 : territoire et parcours de projet. Pas de modification des équations. ---
+def territory22_setup(axis, sections=None, a=None, b=None, count=5, z=100., slope=.001, source='', fictif=False):
+    """Prépare un axe et des positions proposées. Ne modifie jamais les entrées."""
+    axis=gis_axis(axis).tolist(); length,_,_=gis_metrics(axis)
+    generated=sections is None
+    if generated:
+        if a is None or b is None: raise ValueError('Profils de départ nécessaires.')
+        sections=generate_troncon(a,b,count,0.,length,z,z,slope,slope)
+    sections=validate_troncon(sections)
+    geo=gis_validate(dict(axis=axis,positions=gis_initial_positions(axis,sections),source=source,fictif=fictif),sections)
+    return sections,geo,generated
+
+
+def territory22_status(data,sections):
+    """Compare les PK relatifs: l’origine du PK du modèle peut être arbitraire."""
+    rows=gis_table(data,sections).copy(); sec=validate_troncon(sections)
+    pk=np.array([i['pk_m'] for i in sec]);rows['pk_modele_m']=pk
+    rows['ecart_pk_m']=(rows.pk_calc_m-rows.pk_calc_m.iloc[0])-(pk-pk[0])
+    return rows
+
+
+def territory22_map(data,sections,selected,style='OpenStreetMap'):
+    fig=gis_map(data,sections,style)
+    for r,ends in gis_lines(data,sections):
+        if r['section']==selected:
+            fig.add_trace(go.Scattermap(lon=[e[0] for e in ends],lat=[e[1] for e in ends],mode='lines',line=dict(color='#06464B',width=7),name='Section sélectionnée',hovertext=selected,hoverinfo='text'))
+            fig.add_trace(go.Scattermap(lon=[r['lon']],lat=[r['lat']],mode='markers',marker=dict(color='#06464B',size=15),name='Section active',showlegend=False,hovertext=selected,hoverinfo='text'))
+            break
+    fig.update_layout(height=640,map_uirevision='territory22',uirevision='territory22')
+    return fig
+
+
+def territory22_example():
+    p,state=example20('troncon')
+    # Axe synthétique en projection locale. Pas un levé du cours d’eau à cet endroit.
+    from pyproj import Geod
+    geod=Geod(ellps='WGS84'); axis=[[-1.4,43.36]]
+    for az,dist in [(70,100),(115,100),(70,100),(115,100)]:
+        lon,lat,_=geod.fwd(*axis[-1],az,dist);axis.append([lon,lat])
+    _,geo,_=territory22_setup(axis,state['troncon11']['sections'],source='Axe synthétique de démonstration ; aucune localisation de rivière réelle',fictif=True)
+    state['gis15']=geo
+    return p,state
+
+
+def v22_tests():
+    out=[]
+    def ck(name,v):out.append({'Test':'V22 : '+name,'Réussi':bool(v)})
+    p,state=territory22_example(); tr=state['troncon11'];ss=tr['sections'];geo=state['gis15']
+    ck('exemple explicitement fictif',geo['fictif'] and len(geo['positions'])==len(ss))
+    ck('longueur de l’axe 400 m',abs(gis_metrics(geo['axis'])[0]-400)<.01)
+    tab=territory22_status(geo,ss);ck('cohérence chaînage relatif',abs(tab.ecart_pk_m).max()<.01)
+    shifted=[dict(x,pk_m=x['pk_m']+1000) for x in ss];ck('origine PK arbitraire',abs(territory22_status(geo,shifted).ecart_pk_m).max()<.01)
+    new,g,generated=territory22_setup(geo['axis'],a=p['avant'],b=p['apres'],count=7,source='test')
+    ck('création depuis axe',generated and len(new)==7 and abs(new[-1]['pk_m']-400)<.01)
+    ck('géométries existantes conservées',territory22_setup(geo['axis'],ss)[0]==ss)
+    try:territory22_setup([[0,0],[0,0]],ss);ok=False
+    except ValueError:ok=True
+    ck('axe dégénéré refusé',ok)
+    fig=territory22_map(geo,ss,ss[2]['section'],'Sans fond');ck('carte section active',fig.data[-1].hovertext==ss[2]['section'] and fig.layout.map.style=='white-bg')
+    ck('carte sérialisable',bool(fig.to_json()))
+    pp,st=read_workspace(workspace_bytes(p,state));ck('sauvegarde compatible',pp==p and st['gis15']==geo and st['troncon11']==tr)
+    ck('export cartographique',len(json.loads(gis_geojson(geo,ss))['features'])==1+2*len(ss))
+    return pd.DataFrame(out)
+
+
+def all_tests22():return pd.concat([all_tests21(),v22_tests()],ignore_index=True)

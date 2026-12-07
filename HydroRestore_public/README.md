@@ -1,4 +1,4 @@
-# FluvioRestore V20
+# FluvioRestore V22
 
 **Logiciel de prédiagnostic pour la restauration écologique et hydromorphologique des cours d'eau**  
 **Exploratory software for ecological river restoration**
@@ -50,3 +50,12 @@ Références : [USACE HEC-RAS](https://www.hec.usace.army.mil/software/hec-ras/)
 Sur l'application publique, le traitement s'effectue sur l'hébergement Streamlit et les données de projet sont conservées dans la session. Ne pas importer de données confidentielles ou personnelles ; conserver les sauvegardes JSON localement. Les fonds cartographiques et Hub'Eau sont des services externes. Voir [la politique de confidentialité Streamlit](https://streamlit.io/privacy-policy).
 
 [Signaler une anomalie](https://github.com/arthurroca66220-coder/HydroRestore/issues) avec un exemple reproductible non confidentiel. Le nom historique du dépôt est conservé pour ne pas perturber le déploiement. Les conditions de licence et de réutilisation restent à confirmer par l'auteur ; la visibilité publique du code n'est pas en elle-même une licence libre.
+
+
+## V22 – Identité graphique et navigation
+
+Logo choisi intégré dans les deux fichiers Python (aucune dépendance supplémentaire). Accueil illustré, cartes de modules, comparaison côte à côte et schémas de principe dans l’atelier. Photo de Steve Hillebrand / USFWS, domaine public, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Meandering_river_aerial_photography.jpg) ; chargement externe avec fond de couleur de repli. Aucun nouveau modèle physique.
+
+## V22 — Parcours de restauration et carte du projet
+
+Six étapes : territoire, état initial, restauration, simulation, évaluation, rapport. La carte lie les sections à leurs profils avant/après, compare les PK géographiques et hydrauliques et permet d’importer un axe ou un CSV de sections. Les positions proposées sont à contrôler ; le dessin direct sur carte et le reméandrage ne sont pas encore implémentés. Les modules scientifiques existants restent accessibles.
