@@ -403,9 +403,21 @@ jobs:
                   # Reopen through the actual upload widget, not a Python-only round trip.
                   button(page, '01 · Créer / ouvrir').click()
                   expect(page.get_by_text('Reprendre un projet', exact=True)).to_be_visible(timeout=60000)
-                  page.get_by_label('Je confirme le remplacement du projet actuel', exact=True).check()
-                  page.locator('input[type="file"]').first.set_input_files(str(path))
-                  button(page, 'Ouvrir la sauvegarde').click()
+                  confirmation = page.get_by_role('checkbox', name='Je confirme le remplacement du projet actuel', exact=True)
+                  expect(confirmation).to_be_enabled(timeout=30000)
+                  # Streamlit/React Aria renders a native input inside a clickable label.
+                  # Click the visible label as a user would, not the covered native input.
+                  confirmation_label = page.locator('label').filter(has=confirmation)
+                  expect(confirmation_label).to_have_count(1)
+                  confirmation_label.click()
+                  expect(confirmation).to_be_checked(timeout=30000)
+                  uploader = page.locator('input[type="file"]').first
+                  uploader.set_input_files(str(path))
+                  open_saved = button(page, 'Ouvrir la sauvegarde')
+                  expect(open_saved).to_be_enabled(timeout=60000)
+                  open_saved.click()
+                  # The banner also exists before the import; require the destination page.
+                  expect(page.get_by_role('heading', name='Tronçon fluvial · plusieurs sections', exact=True)).to_be_visible(timeout=60000)
                   expect(page.get_by_text('TRONÇON ACTIF', exact=False).first).to_be_visible(timeout=60000)
                   capture(page, tag + '_07_reouverture')
               finally:
