@@ -331,10 +331,11 @@ jobs:
                   assert not page.get_by_text(text, exact=False).first.is_visible(), text
 
 
-          def capture(page, name):
+          def capture(page, name, scope=None):
+              scope = scope if scope is not None else page
               page.screenshot(path=str(OUT / (name + '.png')), full_page=True, timeout=30000)
-              check_page(page)
-              metrics = page.evaluate('''() => {
+              check_page(scope)
+              metrics = scope.evaluate('''() => {
                 const visible = el => !!(el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
                 const main = document.querySelector('[data-testid="stMain"]') || document.body;
                 const controls = [...main.querySelectorAll('button,input,select,textarea,[role="combobox"]')].filter(visible);
@@ -349,12 +350,34 @@ jobs:
 
           def ready(page, url):
               page.goto(url, wait_until='domcontentloaded', timeout=90000)
-              wake = page.get_by_role('button', name=re.compile('get this app back up', re.I))
-              if wake.count() and wake.first.is_visible():
-                  wake.first.click()
-              expect(button(page, 'Ouvrir l’exemple sans SIG')).to_be_visible(timeout=120000)
-              expect(page.get_by_text('FluvioRestore V31.0 · build',exact=False).first).to_be_visible(timeout=30000)
-              check_page(page)
+              # Community Cloud can embed the app in a separate frame.
+              # Wait for the app or the wake-up control in any attached frame.
+              from playwright.sync_api import Error as PlaywrightError
+              deadline = time.monotonic() + 180
+              awakened = False
+              while time.monotonic() < deadline:
+                  for frame in page.frames:
+                      try:
+                          if button(frame, 'Ouvrir l’exemple sans SIG').is_visible():
+                              expect(frame.get_by_text('FluvioRestore V31.0 · build', exact=False).first).to_be_visible(timeout=30000)
+                              check_page(frame)
+                              return frame
+                          wake = frame.get_by_role('button', name=re.compile('get this app back up', re.I)).first
+                          if not awakened and wake.is_visible():
+                              wake.click(timeout=10000)
+                              awakened = True
+                      except PlaywrightError:
+                          # Frames can detach during Community Cloud startup.
+                          continue
+                  page.wait_for_timeout(1000)
+              diagnostic = []
+              for frame in page.frames:
+                  try:
+                      diagnostic.append({'url': frame.url, 'text': frame.locator('body').inner_text(timeout=3000)[:4000]})
+                  except PlaywrightError as error:
+                      diagnostic.append({'url': frame.url, 'error': str(error)})
+              (OUT / 'public_startup_diagnostic.json').write_text(json.dumps(diagnostic, ensure_ascii=False, indent=2), encoding='utf-8')
+              raise AssertionError('Application V31 introuvable dans la page et ses iframes : ' + json.dumps(diagnostic, ensure_ascii=False))
 
 
           def run_flow(browser, url, tag, restore=True):
@@ -365,61 +388,61 @@ jobs:
               page.on('console', lambda message: messages.append(message.text) if message.type == 'error' else None)
               context.tracing.start(screenshots=True, snapshots=True)
               try:
-                  ready(page, url)
-                  capture(page, tag + '_01_accueil')
-                  button(page, 'Ouvrir l’exemple sans SIG').click()
-                  expect(button(page, 'Calculer avant / après le tronçon')).to_be_visible(timeout=60000)
-                  capture(page, tag + '_02_exemple')
+                  scope = ready(page, url)
+                  capture(page, tag + '_01_accueil', scope)
+                  button(scope, 'Ouvrir l’exemple sans SIG').click()
+                  expect(button(scope, 'Calculer avant / après le tronçon')).to_be_visible(timeout=60000)
+                  capture(page, tag + '_02_exemple', scope)
                   if restore:
-                      button(page, 'Interventions longitudinales').click()
-                      expect(button(page, 'Prévisualiser l’intervention')).to_be_visible(timeout=60000)
-                      button(page, 'Prévisualiser l’intervention').click()
-                      expect(button(page, 'Appliquer au scénario restauré')).to_be_visible(timeout=60000)
-                      capture(page, tag + '_03_previsualisation')
-                      button(page, 'Appliquer au scénario restauré').click()
-                      expect(button(page, 'Annuler la dernière intervention')).to_be_visible(timeout=60000)
-                      capture(page, tag + '_04_intervention')
-                      button(page, 'Recalculer l’hydraulique').click()
+                      button(scope, 'Interventions longitudinales').click()
+                      expect(button(scope, 'Prévisualiser l’intervention')).to_be_visible(timeout=60000)
+                      button(scope, 'Prévisualiser l’intervention').click()
+                      expect(button(scope, 'Appliquer au scénario restauré')).to_be_visible(timeout=60000)
+                      capture(page, tag + '_03_previsualisation', scope)
+                      button(scope, 'Appliquer au scénario restauré').click()
+                      expect(button(scope, 'Annuler la dernière intervention')).to_be_visible(timeout=60000)
+                      capture(page, tag + '_04_intervention', scope)
+                      button(scope, 'Recalculer l’hydraulique').click()
                   else:
-                      button(page, 'Calculer avant / après le tronçon').click()
+                      button(scope, 'Calculer avant / après le tronçon').click()
                   # Do not silently reset stale settings: direct recalculation must be available.
                   try:
-                      expect(button(page, 'Calculer avant / après')).to_be_visible(timeout=30000)
+                      expect(button(scope, 'Calculer avant / après')).to_be_visible(timeout=30000)
                   except AssertionError:
-                      capture(page, tag + '_05_blocage_simulation')
+                      capture(page, tag + '_05_blocage_simulation', scope)
                       raise
-                  button(page, 'Calculer avant / après').click()
-                  expect(page.get_by_text('Sections-scénarios résolues', exact=True).first).to_be_visible(timeout=120000)
-                  capture(page, tag + '_05_resultats')
-                  button(page, '06 · Rapport').click()
-                  expect(button(page, 'Sauvegarder le projet JSON complet')).to_be_visible(timeout=60000)
+                  button(scope, 'Calculer avant / après').click()
+                  expect(scope.get_by_text('Sections-scénarios résolues', exact=True).first).to_be_visible(timeout=120000)
+                  capture(page, tag + '_05_resultats', scope)
+                  button(scope, '06 · Rapport').click()
+                  expect(button(scope, 'Sauvegarder le projet JSON complet')).to_be_visible(timeout=60000)
                   with page.expect_download(timeout=60000) as item:
-                      button(page, 'Sauvegarder le projet JSON complet').click()
+                      button(scope, 'Sauvegarder le projet JSON complet').click()
                   path = OUT / (tag + '_projet.json')
                   item.value.save_as(str(path))
                   data = json.loads(path.read_text(encoding='utf-8'))
                   assert 'troncon11' in data, 'Le projet téléchargé ne contient pas le tronçon.'
-                  capture(page, tag + '_06_sauvegarde')
+                  capture(page, tag + '_06_sauvegarde', scope)
                   # Reopen through the actual upload widget, not a Python-only round trip.
-                  button(page, '01 · Créer / ouvrir').click()
-                  expect(page.get_by_text('Reprendre un projet', exact=True)).to_be_visible(timeout=60000)
-                  confirmation = page.get_by_role('checkbox', name='Je confirme le remplacement du projet actuel', exact=True)
+                  button(scope, '01 · Créer / ouvrir').click()
+                  expect(scope.get_by_text('Reprendre un projet', exact=True)).to_be_visible(timeout=60000)
+                  confirmation = scope.get_by_role('checkbox', name='Je confirme le remplacement du projet actuel', exact=True)
                   expect(confirmation).to_be_enabled(timeout=30000)
                   # Streamlit/React Aria renders a native input inside a clickable label.
                   # Click the visible label as a user would, not the covered native input.
-                  confirmation_label = page.locator('label').filter(has=confirmation)
+                  confirmation_label = scope.locator('label').filter(has=confirmation)
                   expect(confirmation_label).to_have_count(1)
                   confirmation_label.click()
                   expect(confirmation).to_be_checked(timeout=30000)
-                  uploader = page.locator('input[type="file"]').first
+                  uploader = scope.locator('input[type="file"]').first
                   uploader.set_input_files(str(path))
-                  open_saved = button(page, 'Ouvrir la sauvegarde')
+                  open_saved = button(scope, 'Ouvrir la sauvegarde')
                   expect(open_saved).to_be_enabled(timeout=60000)
                   open_saved.click()
                   # The banner also exists before the import; require the destination page.
-                  expect(page.get_by_role('heading', name='Tronçon fluvial · plusieurs sections', exact=True)).to_be_visible(timeout=60000)
-                  expect(page.get_by_text('TRONÇON ACTIF', exact=False).first).to_be_visible(timeout=60000)
-                  capture(page, tag + '_07_reouverture')
+                  expect(scope.get_by_role('heading', name='Tronçon fluvial · plusieurs sections', exact=True)).to_be_visible(timeout=60000)
+                  expect(scope.get_by_text('TRONÇON ACTIF', exact=False).first).to_be_visible(timeout=60000)
+                  capture(page, tag + '_07_reouverture', scope)
               finally:
                   try: page.screenshot(path=str(OUT / (tag + '_fin.png')), full_page=True, timeout=10000)
                   except Exception: pass
@@ -440,8 +463,8 @@ jobs:
               context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
               page = context.new_page()
               try:
-                  ready(page, local_url)
-                  capture(page, 'mobile_accueil')
+                  scope = ready(page, local_url)
+                  capture(page, 'mobile_accueil', scope)
               finally:
                   context.close()
 
