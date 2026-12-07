@@ -1,11 +1,5 @@
-from app import validation, topo_tests
-
-if __name__ == "__main__":
-    results = [validation(), topo_tests()]
-    for result in results:
-        print(result.to_string(index=False))
-    total = sum(len(r) for r in results)
-    passed = sum(int(r["Réussi"].sum()) for r in results)
-    print(f"{passed}/{total} tests réussis")
-    if passed != total:
-        raise SystemExit(1)
+from app import validation, topo_tests, v6_tests
+import pandas as pd
+if __name__=='__main__':
+    d=pd.concat([x()[['Test','Réussi']] for x in [validation,topo_tests,v6_tests]],ignore_index=True)
+    print(d.to_string(index=False)); print(f'{d.Réussi.sum()}/{len(d)} tests réussis'); assert d.Réussi.all()
