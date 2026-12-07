@@ -2,7 +2,7 @@ from hydrorestore_core import *
 
 NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Territoire V22','Carte du projet','map',True),('Cartographie V15','Réglages SIG avancés','map',False)]),
- ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
+ ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
@@ -68,9 +68,9 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V22 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V23 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
-    st.markdown(CSS21+CSS22,unsafe_allow_html=True)
+    st.markdown(CSS21+CSS22+CSS23,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
     def go_to(target):st.session_state.hr_page=target
     page=st.session_state.hr_page
@@ -84,7 +84,6 @@ def workspace():
         for k in list(st.session_state.keys()):
             if k.startswith('hm14base'):st.session_state.pop(k,None)
     navigation16(st,page,go_to)
-    if page!='Accueil':breadcrumb21(st,page)
     if page=='Mode historique V5.2':
         st.caption('Version historique conservée ; les réglages de ce mode restent indépendants du projet courant.')
         application(); return
@@ -109,6 +108,8 @@ def workspace():
         return
     if page=='Territoire V22':
         territory_page22(st,p,rev,go_to)
+    elif page=='Reméandrage V23':
+        remap_page23(st,p,rev,go_to)
     elif page=='Restauration V22':
         restore_page22(st,p,rev,go_to)
     elif page=='Guide V20':
@@ -310,7 +311,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -358,7 +359,8 @@ def workspace():
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
         st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
         st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
-        st.markdown('**V22 :** parcours orienté projet, carte centrale, création explicite du tronçon depuis un axe, lecture des profils liés aux sections, contrôle des chaînages. Le dessin direct sur carte reste à développer.')
+        st.markdown('**V23 :** dessin des axes sur carte Leaflet, tracé restauré distinct, comparaison de chaînages et simulation exploratoire par axe. Le déplacement des profils est une hypothèse géométrique et non un levé du terrain.')
+        st.markdown('**V22 :** parcours orienté projet, carte centrale, création explicite du tronçon depuis un axe, lecture des profils liés aux sections, contrôle des chaînages.')
         st.markdown('**V21 :** nouvelle identité graphique, accueil illustré, cartes de navigation, comparaisons relatives côte à côte, schémas de principe et logo dans le PDF. Aucun changement de modèle physique.')
         st.markdown('**V19 :** vérification numérique indépendante et comparaison aux références externes. '+VALID19_LIMITS+' [Référence USACE]('+VALID19_REF+').')
         st.markdown('**V18 :** transport potentiel et diversité hydraulique à partir des états V17, seuils échantillonnés et gradients de capacité. '+SED18_LIMITS+' [MPM]('+SED18_REF_MPM+') · [Engelund-Hansen]('+SED18_REF_EH+').')
@@ -378,7 +380,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests22();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests23();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -721,7 +723,7 @@ def project_dashboard21(st,p,go_to):
 def guide20(st,go_to):
     en=st.session_state.get('fr20_language')=='English'
     st.header('Getting started' if en else 'Guide de démarrage')
-    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V22 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V23 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
     if en:
         st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
 
@@ -796,11 +798,12 @@ def landing22(st,p,go_to):
                     st.markdown(f'<div class="fr22-step">ÉTAPE {i+1:02d}</div>',unsafe_allow_html=True)
                     st.markdown('**'+(label_en if en else label)+'**');st.caption(description)
                     st.button('Ouvrir',key='step22'+str(i),width='stretch',on_click=go_to,args=(target,))
-    st.caption('Les illustrations sont des schémas de principe. Les modules de reméandrage et d’évolution du terrain ne sont pas encore disponibles.')
+    st.caption('Les illustrations sont des schémas de principe. Le reméandrage est disponible dans Restauration ; l’évolution du terrain n’est pas encore simulée.')
 
 
 def restore_page22(st,p,rev,go_to):
     st.header('03 · Restauration — sections du projet')
+    st.button('Ouvrir l’atelier de reméandrage sur la carte',type='primary',key='r23fromrest',on_click=go_to,args=('Reméandrage V23',))
     state=st.session_state;tr=state.get('troncon11')
     if not tr:
         st.info('Pour une étude de section unique, utiliser l’atelier transversal. Pour un projet longitudinal, définir le tronçon depuis la carte.')
@@ -816,7 +819,7 @@ def restore_page22(st,p,rev,go_to):
     st.caption('Comparaison géométrique sans eau. '+('Repère vertical commun déclaré.' if aligned else 'Hauteurs relatives au fond de chaque profil.'))
     st.subheader('Modifier la géométrie après restauration')
     direct_troncon_profile(st,item,'apres',rev)
-    st.info('Pour les interventions paramétriques existantes (banquettes, reprofilage, élargissement), utiliser le transfert explicite depuis Tronçon fluvial. Le dessin du tracé en plan sera développé en V23.')
+    st.info('Pour les interventions paramétriques existantes (banquettes, reprofilage, élargissement), utiliser le transfert explicite depuis Tronçon fluvial. Le tracé en plan est modifiable dans Reméandrage cartographique.')
     c=st.columns(3);c[0].button('Carte du projet',key='rest22mapreturn',on_click=go_to,args=('Territoire V22',),width='stretch');c[1].button('Tronçon et transfert atelier',key='rest22transfer',on_click=go_to,args=('Tronçon V11',),width='stretch');c[2].button('Simulation hydraulique',key='rest22sim',on_click=go_to,args=('Hydraulique V17',),width='stretch')
 
 
@@ -837,8 +840,12 @@ def territory_page22(st,p,rev,go_to):
             style=st.selectbox('Fond de carte',['OpenStreetMap','Orthophotos IGN','Sans fond'],index=2 if geo['fictif'] else 0,key='mapstyle22'+str(rev))
         with right:
             selected=st.selectbox('Section à examiner',[i['section'] for i in sections],key='selected22'+str(rev))
-        chart21(st,territory22_map(geo,sections,selected,style),width='stretch',key='map22main'+str(rev),config={'scrollZoom':True})
-        st.caption('Zoom, déplacement et survol interactifs. Choisir la section dans le menu au-dessus ; le dessin et le déplacement de points directement sur la carte sont réservés à une version ultérieure.')
+        fig=territory22_map(geo,sections,selected,style)
+        scenario=design23_current(state)
+        if scenario:
+            fig.add_trace(go.Scattermap(lon=[x[0] for x in scenario['axis']],lat=[x[1] for x in scenario['axis']],mode='lines',line=dict(color='#648D3D',width=5),name='Tracé restauré (hypothétique)'))
+        chart21(st,fig,width='stretch',key='map22main'+str(rev),config={'scrollZoom':True})
+        st.caption('Zoom, déplacement et survol interactifs. Choisir la section dans le menu au-dessus ; le dessin du nouvel axe est disponible dans le formulaire ci-dessous et dans Reméandrage.')
         row=tab.loc[tab.section==selected].iloc[0];item=next(i for i in sections if i['section']==selected)
         st.subheader('Profil sélectionné · '+selected);c=st.columns(3);c[0].metric('PK modèle',f'{row.pk_modele_m:.1f} m');c[1].metric('PK projeté',f'{row.pk_calc_m:.1f} m');c[2].metric('Écart à l’axe',f'{row.ecart_axe_m:.2f} m')
         aligned=bool(tr.get('aligned') and str(tr.get('reference','')).strip());figs=paired_profiles21(item['avant'],item['apres'],relative=not aligned)
@@ -867,19 +874,14 @@ def territory_page22(st,p,rev,go_to):
         st.download_button('Exporter la carte GeoJSON',gis_geojson(geo,sections),'fluviorestore_territoire.geojson','application/geo+json',key='geo22export',on_click='ignore')
         st.button('Stations, import positions CSV et résultats SIG',key='advancedGIS22',on_click=go_to,args=('Cartographie V15',))
     else:
-        st.info('Aucun axe compatible enregistré. Importez un axe existant ou saisissez ses coordonnées ci-dessous. Aucun tronçon fictif n’est créé sans validation explicite.')
-    if sections is None:
-        with st.expander('Importer directement les profils d’un tronçon CSV'):
-            st.download_button('Modèle CSV des sections (fictif)',troncon_frame(demo_troncon()).to_csv(index=False),'modele_troncon.csv','text/csv',key='csvmodel22',on_click='ignore')
-            st.caption('Un fichier contenant toutes les sections avant/après, avec x, z, PK, rugosités et pentes. Les profils locaux ne seront pas remplacés.')
-            file_tr=guarded_upload16(st,'CSV des sections',type='csv',key='trimport22'+str(rev))
-            if st.button('Importer les sections',disabled=file_tr is None,key='loadtr22'):
-                try:
-                    seq=read_troncon_csv(file_tr.getvalue());state.troncon11=dict(sections=seq,source=file_tr.name[:200],reference='',aligned=False);state.pop('gis15',None);state.rev6+=1;st.rerun()
-                except (ValueError,TypeError,KeyError) as e:st.error('Import refusé : '+str(e))
+        st.info('Aucun axe enregistré. Dessinez le cours d’eau sur la carte ci-dessous ou importez son tracé. Aucun tronçon synthétique n’est créé sans confirmation.')
     with st.expander('Définir / remplacer l’axe du cours d’eau',expanded=geo is None):
-        mode=st.radio('Source',['Fichier SIG','Coordonnées WGS84'],horizontal=True,key='axisMode22');candidate=None
-        if mode=='Fichier SIG':
+        mode=st.radio('Source',['Dessin sur la carte','Fichier SIG','Coordonnées WGS84'],horizontal=True,key='axisMode22');candidate=None
+        if mode=='Dessin sur la carte':
+            st.caption('Zoomer sur le cours d’eau, choisir la polyligne puis cliquer les sommets de l’axe, de l’amont vers l’aval. Terminer sur le dernier sommet. Une seule polyligne.')
+            style23=st.selectbox('Fond du dessin initial',['OpenStreetMap','Orthophotos IGN','Sans fond'],key='axisstyle23')
+            candidate=draw_map23(st,geo['axis'] if geo else None,style=style23,key='axisdraw23'+str(rev)+style23)
+        elif mode=='Fichier SIG':
             file=guarded_upload16(st,'Axe GeoJSON, KML ou CSV',type=['geojson','json','kml','csv'],key='axisFile22'+str(rev));crs=st.selectbox('Référentiel du CSV',['EPSG:4326','EPSG:2154'],key='crs22')
             if file:
                 try:candidate=gis_import_axis(file.getvalue(),file.name.lower().rsplit('.',1)[-1],crs)
@@ -897,13 +899,127 @@ def territory_page22(st,p,rev,go_to):
         if st.button('Enregistrer l’axe',type='primary',disabled=not ok or candidate is None,key='saveaxis22'):
             try:
                 if not source.strip():raise ValueError('Indiquer l’origine de l’axe.')
-                seq,newgeo,generated=territory22_setup(candidate,sections,p['avant'],p['apres'],count,z,slope,source,fictif)
+                seq,newgeo,generated=territory22_setup(axis23_checked(candidate),sections,p['avant'],p['apres'],count,z,slope,source,fictif)
                 if generated:state.troncon11=dict(sections=seq,source='Sections synthétiques générées depuis axe SIG',reference='',aligned=False)
-                state.gis15=newgeo;state.rev6+=1;st.rerun()
+                state.gis15=newgeo;state.pop('design23',None);state.pop('hyd23result',None);state.rev6+=1;st.rerun()
             except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    if sections is None:
+        with st.expander('Importer directement les profils d’un tronçon CSV'):
+            st.download_button('Modèle CSV des sections (fictif)',troncon_frame(demo_troncon()).to_csv(index=False),'modele_troncon.csv','text/csv',key='csvmodel22',on_click='ignore')
+            st.caption('Un fichier contenant toutes les sections avant/après, avec x, z, PK, rugosités et pentes. Les profils locaux ne seront pas remplacés.')
+            file_tr=guarded_upload16(st,'CSV des sections',type='csv',key='trimport22'+str(rev))
+            if st.button('Importer les sections',disabled=file_tr is None,key='loadtr22'):
+                try:
+                    seq=read_troncon_csv(file_tr.getvalue());state.troncon11=dict(sections=seq,source=file_tr.name[:200],reference='',aligned=False);state.pop('gis15',None);state.rev6+=1;st.rerun()
+                except (ValueError,TypeError,KeyError) as e:st.error('Import refusé : '+str(e))
+    st.button('Concevoir un tracé restauré',key='r23frommap',type='primary',on_click=go_to,args=('Reméandrage V23',))
     st.subheader('Poursuivre le projet')
     c=st.columns(3);c[0].button('État initial et levés',key='next22state',on_click=go_to,args=('Tronçon V11',),width='stretch');c[1].button('Restauration des sections',key='next22restore',on_click=go_to,args=('Restauration V22',),width='stretch');c[2].button('Simulation hydraulique',key='next22sim',on_click=go_to,args=('Hydraulique V17',),width='stretch')
     st.caption('L’atelier transversal utilise le profil local indépendant. Pour modifier la section sélectionnée du tronçon, utiliser le formulaire sous ses deux profils. Les calculs avancés utilisent les sections et PK enregistrés.')
+
+
+# V23 : correction de l'en-tête et atelier de dessin cartographique
+CSS23='''<style>
+[data-testid="stHeader"]{background:transparent!important;box-shadow:none!important;border:0!important;height:2.5rem!important;pointer-events:none;}
+[data-testid="stToolbar"]{display:none!important;}
+[data-testid="stSidebarCollapsedControl"],[data-testid="stSidebarCollapseButton"],[data-testid="collapsedControl"]{pointer-events:auto!important;}
+.block-container{padding-top:2.8rem!important;}
+@media(max-width:700px){.block-container{padding-top:3rem!important;}}
+</style>'''
+
+
+def draw_map23(st,base=None,after=None,style='OpenStreetMap',key='draw23'):
+    try:
+        from streamlit_folium import st_folium
+    except ImportError:
+        st.error('Installer les dépendances V23 (requirements.txt). La saisie de coordonnées reste disponible.');return None
+    try:
+        m=map23_leaflet(base,after,style)
+        result=st_folium(m,height=580,use_container_width=True,returned_objects=['all_drawings'],key=key)
+        drawings=(result or {}).get('all_drawings')
+        if drawings:
+            return drawing23_axis(drawings)
+    except (ValueError,TypeError,KeyError) as e:st.warning(str(e))
+    return None
+
+
+def remap_page23(st,p,rev,go_to):
+    state=st.session_state;tr=state.get('troncon11');geo=state.get('gis15')
+    st.header('Reméandrage · atelier cartographique')
+    st.caption('Dessiner un tracé restauré distinct de l’axe initial, puis comparer les longueurs et les pentes. Aucun déplacement de levé n’est appliqué automatiquement.')
+    if not tr or not geo:
+        st.info('Définir d’abord l’axe initial et les sections dans Territoire.');st.button('Ouvrir Territoire',on_click=go_to,args=('Territoire V22',),key='r23terr');return
+    try:geo=gis_validate(geo,tr['sections']);base=axis23_checked(geo['axis'])
+    except (ValueError,TypeError,KeyError) as e:st.error(str(e));return
+    saved=design23_current(state)
+    if state.get('design23') and not saved:st.warning('Le scénario enregistré n’est plus compatible avec l’axe initial. Redessiner le tracé.')
+    if geo.get('fictif'):st.warning('Axe initial fictif : étude de démonstration uniquement.')
+    st.markdown('**Bleu : axe initial · Vert : tracé restauré enregistré · Orange : nouveau dessin**')
+    c=st.columns([2,1]);method=c[0].radio('Mode de conception',['Dessin sur la carte','Méandres paramétriques','Coordonnées'],horizontal=True,key='r23method');style=c[1].selectbox('Fond de carte',['OpenStreetMap','Orthophotos IGN','Sans fond'],index=2 if geo['fictif'] else 0,key='r23style')
+    candidate=None
+    if method=='Dessin sur la carte':
+        st.caption('Sélectionner l’icône polyligne (barre à gauche), cliquer de l’amont vers l’aval et terminer en cliquant sur le dernier sommet. Le crayon permet de déplacer les sommets du nouveau dessin ; la corbeille permet de recommencer. Une seule ligne à la fois.')
+        candidate=draw_map23(st,base,saved['axis'] if saved else None,style,key='r23draw'+str(rev)+style+str(state.get('r23epoch',0)))
+    elif method=='Méandres paramétriques':
+        c=st.columns(2);amp=c[0].number_input('Amplitude latérale (m)',0.,500.,30.,step=5.,key='r23amp');waves=c[1].number_input('Nombre d’oscillations',1,12,2,key='r23waves')
+        st.caption('Forme sinusoïdale théorique autour de la corde amont-aval ; aucune adaptation automatique au terrain ni aux contraintes foncières.')
+        try:candidate=design23_generate(base,amp,waves)
+        except ValueError as e:st.error(str(e))
+    else:
+        d=st.data_editor(pd.DataFrame(saved['axis'] if saved else base,columns=['lon','lat']),num_rows='dynamic',hide_index=True,key='r23coords'+str(rev)+str(state.get('r23epoch',0)))
+        candidate=d[['lon','lat']].to_numpy().tolist()
+    name=st.text_input('Nom du scénario',value=saved['name'] if saved else 'Reméandrage',max_chars=100,key='r23name'+str(state.get('r23epoch',0)))
+    tolerance=st.number_input('Tolérance de raccordement des extrémités (m)',0.,100.,10.,key='r23tol')
+    st.caption('Les extrémités dessinées dans cette tolérance sont raccordées exactement aux deux extrémités initiales, dans le sens amont → aval.')
+    preview=None
+    if candidate is not None:
+        try:
+            preview=dict(base=base,axis=design23_axis(base,candidate,tolerance),name=name.strip() or 'Reméandrage')
+            l0,_,s0=gis_metrics(base);l1,_,s1=gis_metrics(preview['axis']);cols=st.columns(3);cols[0].metric('Longueur initiale',f'{l0:.1f} m');cols[1].metric('Longueur proposée',f'{l1:.1f} m',f'{(l1/l0-1)*100:+.1f} %');cols[2].metric('Sinuosité proposée',f'{s1:.3f}' if s1 is not None else '—')
+            if method!='Dessin sur la carte':
+                fig=gis_map(geo,tr['sections'],style)
+                fig.add_trace(go.Scattermap(lon=[x[0] for x in preview['axis']],lat=[x[1] for x in preview['axis']],mode='lines',line=dict(color='#648D3D',width=5),name='Tracé proposé'))
+                fig.update_layout(height=490);chart21(st,fig,width='stretch',key='r23preview')
+        except (ValueError,TypeError,KeyError) as e:st.warning('Tracé proposé : '+str(e))
+    if st.button('Enregistrer le tracé restauré',disabled=preview is None,type='primary',key='r23save'):
+        state['design23']=preview;state.pop('hyd23result',None);state['r23epoch']=state.get('r23epoch',0)+1;st.rerun()
+    if saved:
+        st.divider();st.subheader('Comparaison enregistrée · '+saved['name'])
+        if st.button('Supprimer le scénario de tracé',key='r23del'):
+            state.pop('design23',None);state.pop('hyd23result',None);state['r23epoch']=state.get('r23epoch',0)+1;st.rerun()
+        st.download_button('Exporter les deux axes (GeoJSON)',design23_geojson(geo,saved),'fluviorestore_traces.geojson','application/geo+json',key='r23export',on_click='ignore')
+        try:m=design23_metrics(geo,saved,tr['sections'])
+        except (ValueError,TypeError,KeyError) as e:st.warning('Comparaison par section indisponible : '+str(e));return
+        c=st.columns(3);c[0].metric('Longueur initiale',f"{m['length0']:.1f} m");c[1].metric('Longueur restaurée',f"{m['length1']:.1f} m",f"{m['length1']-m['length0']:+.1f} m");c[2].metric('Sinuosité restaurée',f"{m['sinu1']:.3f}" if m['sinu1'] is not None else '—')
+        if not tr.get('aligned') or not str(tr.get('reference','')).strip():st.warning('Référentiel non confirmé : les cotes et pentes sont masquées et la simulation est bloquée.')
+        st.caption('Hypothèse de conception : les profils sont reportés à la même fraction de la longueur du nouvel axe. Leurs cotes restent celles du projet ; les pentes affichées sont les différences de cote du fond entre sections divisées par les distances propres à chaque axe. Ce ne sont pas des levés du nouveau chenal.')
+        aligned=bool(tr.get('aligned') and str(tr.get('reference','')).strip())
+        if aligned:
+            zfig=go.Figure()
+            for pkcol,zcol,label,color in [('PK initial (m)','Fond initial (m)','Fond initial','#087BA5'),('PK projeté (m)','Fond projeté (m)','Fond projeté','#648D3D')]:
+                zfig.add_trace(go.Scatter(x=m['table'][pkcol],y=m['table'][zcol],mode='lines+markers',name=label,line=dict(color=color)))
+            zfig.update_layout(xaxis_title='Chaînage propre à chaque axe (m)',yaxis_title='Cote du fond (m)',height=340);chart21(st,zfig,width='stretch',key='r23bed')
+        table=m['table'] if aligned else m['table'].iloc[:,:3]
+        st.dataframe(table,hide_index=True,width='stretch');st.download_button('Chaînages et pentes CSV' if aligned else 'Chaînages CSV',table.to_csv(index=False),'fluviorestore_remeandrage.csv','text/csv',key='r23table',on_click='ignore')
+        st.subheader('Simulation hydraulique exploratoire')
+        st.caption('Calcul V17 en régime permanent fluvial avec deux chaînages distincts. Même débit amont et même cote aval absolue. Les paramètres de rugosité et apports V17 enregistrés et compatibles sont repris ; sinon les réglages standards sont utilisés. Les autres modules conservent leurs PK d’origine.')
+        stage=st.number_input('Cote d’eau aval commune (m)',value=float(max(min(tr['sections'][-1][w].z) for w in ('avant','apres'))+2.),format='%.3f',key='r23stage'+str(rev))
+        cfg=state.get('config17saved');cfg=cfg[1] if cfg and cfg[0]==reach_geometry_id(tr) else {}
+        sig=hashlib.sha256(json.dumps([reach_geometry_id(tr),geo,saved,p['Q'],stage,cfg],sort_keys=True,allow_nan=False).encode()).hexdigest()
+        if st.button('Calculer les deux lignes d’eau',key='r23hyd',type='primary',disabled=not aligned):
+            try:
+                with st.spinner('Calcul en cours…'):state['hyd23result']=(sig,design23_hydraulic(tr,m,p['Q'],stage,cfg))
+            except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+        res=state.get('hyd23result')
+        if res and res[0]==sig:
+            df=res[1];st.metric('Sections-scénarios résolues',f"{df['État'].eq('OK').sum()}/{len(df)}")
+            fig=go.Figure()
+            for label,color in [('Avant','#087BA5'),('Après','#648D3D')]:
+                sub=df[df['Scénario']==label];fig.add_trace(go.Scatter(x=sub['PK (m)'],y=sub['Cote eau (m)'],mode='lines+markers',name=label,line=dict(color=color),connectgaps=False))
+            fig.update_layout(xaxis_title='Chaînage propre à chaque axe (m)',yaxis_title='Cote eau (m)',height=420);chart21(st,fig,width='stretch',key='r23hydplot');st.dataframe(df,hide_index=True,width='stretch');st.download_button('Résultats hydrauliques CSV',df.to_csv(index=False),'fluviorestore_remeandrage_hydraulique.csv','text/csv',key='r23hydcsv',on_click='ignore')
+        elif res:st.info('Paramètres modifiés : relancer le calcul.')
+        st.warning('Le tracé ne modifie pas le terrain, la bathymétrie, les ouvrages ou la mobilité latérale. Cette simulation ne constitue pas un dimensionnement de travaux. Les résultats V23 ne sont pas transférés aux autres modules ou au PDF.')
+    st.button('Retour aux profils du tronçon',key='r23rest',on_click=go_to,args=('Restauration V22',))
 
 
 if __name__=='__main__':

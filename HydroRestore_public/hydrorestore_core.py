@@ -1,4 +1,4 @@
-"""FluvioRestore V22 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V23 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '22.0'
+VERSION = '23.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -901,6 +901,8 @@ def workspace_bytes(p,state):
         g,r=sed18_config(tr['sections'],v18[1],v18[2]);archive['sediments18']={'grains':g.to_dict('records'),'plages':list(r)}
     v19=state.get('reference19saved')
     if v19 and tr and v19[0]==reach_geometry_id(tr):archive['references19']={'observations':validate_reference19(v19[1]).to_dict('records'),'meta':v19[2]}
+    design=design23_current(state)
+    if design:archive['trace23']=design
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -937,6 +939,9 @@ def read_workspace(raw):
         if 'troncon11' not in state:raise ValueError('Références V19 sans tronçon.')
         v=data['references19'];ref=validate_reference19(pd.DataFrame(v['observations']));meta={str(k)[:100]:str(vv)[:1000] for k,vv in v['meta'].items()}
         state['reference19saved']=(reach_geometry_id(state['troncon11']),ref,meta)
+    if 'trace23' in data:
+        if 'gis15' not in state:raise ValueError('Tracé V23 sans axe SIG.')
+        state['design23']=design23_validate(state['gis15'],data['trace23'])
     return p,state
 
 
@@ -1663,6 +1668,8 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         if state.get('gis15') is not None and tr is not None:
             try:
                 payload=gis_geojson(state['gis15'],tr['sections']);table=gis_table(state['gis15'],tr['sections']);z.writestr('sig/cartographie.geojson',payload);z.writestr('sig/positions.csv',table.to_csv(index=False));z.writestr('sig/LIRE.txt',GIS_LIMITS)
+                design=design23_current(state)
+                if design:z.writestr('sig/traces_avant_apres.geojson',design23_geojson(state['gis15'],design))
                 results,count=gis_results(state['gis15'],p,state)
                 if count:z.writestr('sig/resultats.geojson',results)
             except (ValueError,TypeError,KeyError):pass
@@ -3763,3 +3770,124 @@ def v22_tests():
 
 
 def all_tests22():return pd.concat([all_tests21(),v22_tests()],ignore_index=True)
+
+# --- V23 : scénario de tracé, indépendant des PK du moteur historique ---
+def axis23_checked(axis):
+    from shapely.geometry import LineString
+    a=gis_axis(axis); xy,d,_,_=gis_projection(a)
+    if not LineString(xy).is_simple:raise ValueError('Le tracé se recoupe ou revient sur lui-même.')
+    return a.tolist()
+
+
+def drawing23_axis(drawings):
+    if not isinstance(drawings,list) or len(drawings)!=1:raise ValueError('Dessiner exactement une polyligne (effacer les autres).')
+    g=drawings[0].get('geometry',{})
+    if g.get('type')!='LineString':raise ValueError('Une polyligne est nécessaire.')
+    return axis23_checked(g.get('coordinates'))
+
+
+def design23_axis(base,after,tolerance=10.):
+    base=axis23_checked(base);after=axis23_checked(after)
+    _,_,fwd,_=gis_projection(base); a=np.column_stack(fwd.transform(*np.asarray(base).T)); b=np.column_stack(fwd.transform(*np.asarray(after).T))
+    tol=float(tolerance)
+    if not np.isfinite(tol) or not 0<=tol<=100:raise ValueError('Tolérance des extrémités : 0 à 100 m.')
+    if max(np.linalg.norm(a[0]-b[0]),np.linalg.norm(a[-1]-b[-1]))>tol+1e-8:raise ValueError('Les extrémités doivent correspondre à celles de l’axe initial, dans le sens amont → aval.')
+    after[0]=base[0];after[-1]=base[-1]
+    return axis23_checked(after)
+
+
+def design23_generate(base,amplitude,waves):
+    xy,d,_,back=gis_projection(axis23_checked(base));amp=float(amplitude);waves=int(waves)
+    if not np.isfinite(amp) or not 0<=amp<=500 or not 1<=waves<=12:raise ValueError('Amplitude 0–500 m ; 1 à 12 oscillations.')
+    # Sinuosité paramétrique autour de la corde, pas un modèle morphodynamique.
+    v=xy[-1]-xy[0];length=np.linalg.norm(v)
+    if length<1:raise ValueError('Extrémités trop proches.')
+    t=np.linspace(0,1,max(81,40*waves+1));normal=np.array([-v[1],v[0]])/length
+    pts=xy[0]+t[:,None]*v+amp*np.sin(2*np.pi*waves*t)[:,None]*normal
+    out=np.column_stack(back.transform(*pts.T)).tolist();out[0]=list(base[0]);out[-1]=list(base[-1]);return design23_axis(base,out,.01)
+
+
+def design23_validate(geo,record):
+    if not isinstance(record,dict) or record.get('base')!=geo['axis']:raise ValueError('Le scénario de tracé ne correspond plus à l’axe initial.')
+    return dict(base=axis23_checked(geo['axis']),axis=design23_axis(geo['axis'],record['axis'],.001),name=str(record.get('name','Reméandrage'))[:100])
+
+
+def design23_current(state):
+    geo=state.get('gis15');tr=state.get('troncon11');record=state.get('design23')
+    if not geo or not tr or not record:return None
+    try:return design23_validate(gis_validate(geo,tr['sections']),record)
+    except (ValueError,TypeError,KeyError):return None
+
+
+def design23_metrics(geo,record,sections,tolerance=10.):
+    ss=validate_troncon(sections);geo=gis_validate(geo,ss);r=design23_validate(geo,record)
+    l0,c,s0=gis_metrics(geo['axis']);l1,_,s1=gis_metrics(r['axis']);tab=gis_table(geo,ss)
+    pk=tab.pk_calc_m.to_numpy();tol=float(tolerance)
+    if np.any(np.diff(pk)<=.01) or (tab.ecart_axe_m>tol).any():raise ValueError('Positions des sections incompatibles : vérifier les projections sur l’axe initial.')
+    if pk[0]>tol or l0-pk[-1]>tol:raise ValueError('Les sections extrêmes doivent couvrir l’axe (à la tolérance près).')
+    # On conserve la position longitudinale relative de chaque section, non ses coordonnées terrain.
+    p0=pk.copy();p0[0]=0.;p0[-1]=l0;p1=p0*l1/l0
+    before=[dict(s,pk_m=float(k)) for s,k in zip(ss,p0)];after=[dict(s,pk_m=float(k)) for s,k in zip(ss,p1)]
+    validate_troncon(before);validate_troncon(after)
+    z0=np.array([min(s['avant'].z) for s in ss]);z1=np.array([min(s['apres'].z) for s in ss]);
+    table=pd.DataFrame({'Section':[s['section'] for s in ss],'PK initial (m)':p0,'PK projeté (m)':p1,'Fond initial (m)':z0,'Fond projeté (m)':z1,'Pente géométrique initiale vers aval (m/m)':np.r_[-np.diff(z0)/np.diff(p0),np.nan],'Pente géométrique projetée vers aval (m/m)':np.r_[-np.diff(z1)/np.diff(p1),np.nan]})
+    return dict(length0=l0,length1=l1,sinu0=s0,sinu1=s1,table=table,before=before,after=after)
+
+
+def design23_geojson(geo,record):
+    r=design23_validate(geo,record)
+    return json.dumps(dict(type='FeatureCollection',features=[dict(type='Feature',geometry=dict(type='LineString',coordinates=r[k]),properties=dict(scenario=label,source=geo.get('source','') if k=='base' else r['name'],hypothetique=True if k=='axis' else bool(geo.get('fictif',False)))) for k,label in [('base','initial'),('axis','restaure')]]),ensure_ascii=False,allow_nan=False).encode()
+
+
+def design23_hydraulic(tr,metrics,Q,stage,settings=None):
+    if not tr.get('aligned') or not str(tr.get('reference','')).strip():raise ValueError('Confirmer le référentiel vertical commun avant la simulation.')
+    # Même cote aval et débit amont ; paramètres V17 compatibles repris si fournis.
+    cfg=dict(settings or {},mode='cote',stage=float(stage))
+    a=profile17(metrics['before'],'avant',Q,cfg);b=profile17(metrics['after'],'apres',Q,cfg)
+    return pd.concat([a,b],ignore_index=True)
+
+
+def map23_leaflet(base=None,after=None,style='OpenStreetMap',draw=True):
+    import folium
+    from folium.plugins import Draw,Fullscreen
+    loc=[46.6,2.4] if base is None else list(np.mean(np.asarray(base),axis=0)[::-1])
+    m=folium.Map(location=loc,zoom_start=6 if base is None else 15,tiles=None,control_scale=True)
+    if style=='Orthophotos IGN':
+        folium.TileLayer(tiles='https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',attr='IGN / Géoplateforme',name='Orthophotos IGN',max_zoom=19).add_to(m)
+    elif style=='OpenStreetMap':folium.TileLayer('OpenStreetMap',name='OpenStreetMap').add_to(m)
+    if base is not None:
+        coords=[list(p[::-1]) for p in base];folium.PolyLine(coords,color='#087BA5',weight=5,tooltip='Axe initial').add_to(m)
+        folium.CircleMarker(coords[0],radius=7,color='#06464B',fill=True,tooltip='Amont').add_to(m);folium.CircleMarker(coords[-1],radius=7,color='#06464B',fill=True,tooltip='Aval').add_to(m)
+        if after is not None:folium.PolyLine([list(p[::-1]) for p in after],color='#648D3D',weight=5,tooltip='Tracé restauré enregistré').add_to(m)
+        pts=coords+([] if after is None else [list(p[::-1]) for p in after]);m.fit_bounds(pts,padding=(35,35))
+    Fullscreen().add_to(m)
+    if draw:Draw(export=False,show_geometry_on_click=False,draw_options={'polyline':{'shapeOptions':{'color':'#c47d39','weight':5}},'polygon':False,'rectangle':False,'circle':False,'circlemarker':False,'marker':False},edit_options={'edit':True,'remove':True}).add_to(m)
+    return m
+
+
+def v23_tests():
+    out=[]
+    def ck(n,v):out.append({'Test':'V23 : '+n,'Réussi':bool(v)})
+    def fails(fn):
+        try:fn();return False
+        except (ValueError,TypeError,KeyError):return True
+    p,st=territory22_example();geo=st['gis15'];tr=st['troncon11'];axis=geo['axis'];a=design23_generate(axis,30,2);r=dict(base=axis,axis=a,name='Test')
+    ck('extrémités fixes',a[0]==axis[0] and a[-1]==axis[-1]);ck('axe simple',axis23_checked(a)==a)
+    ck('sens inversé refusé',fails(lambda:design23_axis(axis,a[::-1],10)))
+    ck('intersection refusée',fails(lambda:axis23_checked([[0,0],[.01,.01],[0,.01],[.01,0]])))
+    ck('dessin unique décodé',drawing23_axis([{'geometry':{'type':'LineString','coordinates':a}}])==a)
+    ck('dessins multiples refusés',fails(lambda:drawing23_axis([{},{}])))
+    m=design23_metrics(geo,r,tr['sections']);ck('PK distincts et longueur conservée',abs(m['after'][-1]['pk_m']-m['length1'])<1e-8 and abs(m['before'][-1]['pk_m']-400)<.01)
+    ck('profils non modifiés',m['after'][0]['apres']==tr['sections'][0]['apres'])
+    ck('pente par segment',abs(m['table'].iloc[0,6]-(min(tr['sections'][0]['apres'].z)-min(tr['sections'][1]['apres'].z))/(m['after'][1]['pk_m']-m['after'][0]['pk_m']))<1e-12)
+    ck('export deux axes',len(json.loads(design23_geojson(geo,r))['features'])==2)
+    st['design23']=r;pp,new=read_workspace(workspace_bytes(p,st));ck('JSON scénario conservé',new['design23']==r and pp==p)
+    ck('axe changé invalide le scénario',fails(lambda:design23_validate(dict(geo,axis=axis[::-1]),r)))
+    ck('carte Leaflet avec outil dessin','L.Control.Draw' in map23_leaflet(axis,a).get_root().render())
+    same=dict(base=axis,axis=axis,name='identique');same_m=design23_metrics(geo,same,tr['sections']);ck('axe identique PK identiques',np.allclose(same_m['table']['PK initial (m)'],same_m['table']['PK projeté (m)']))
+    result=design23_hydraulic(tr,m,p['Q'],101.7);ck('simulation deux chaînages',len(result)==2*len(tr['sections']) and result['État'].eq('OK').all())
+    ck('repère non confirmé refusé',fails(lambda:design23_hydraulic(dict(tr,aligned=False),m,p['Q'],101.7)))
+    return pd.DataFrame(out)
+
+
+def all_tests23():return pd.concat([all_tests22(),v23_tests()],ignore_index=True)
