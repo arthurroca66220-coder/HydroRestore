@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '17.0'
+VERSION = '18.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -893,6 +893,9 @@ def workspace_bytes(p,state):
         except (ValueError,TypeError,KeyError):pass
     v17=state.get('config17saved');tr=state.get('troncon11')
     if v17 and tr and v17[0]==reach_geometry_id(tr):archive['hydraulique17']=v17[1]
+    v18=state.get('config18saved')
+    if v18 and tr and v18[0]==reach_geometry_id(tr):
+        g,r=sed18_config(tr['sections'],v18[1],v18[2]);archive['sediments18']={'grains':g.to_dict('records'),'plages':list(r)}
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -921,6 +924,9 @@ def read_workspace(raw):
     if 'hydraulique17' in data:
         if 'troncon11' not in state:raise ValueError('Réglages V17 sans tronçon.')
         tr=state['troncon11'];state['config17saved']=(reach_geometry_id(tr),config17(tr['sections'],data['hydraulique17']))
+    if 'sediments18' in data:
+        if 'troncon11' not in state:raise ValueError('Réglages V18 sans tronçon.')
+        tr=state['troncon11'];g,r=sed18_config(tr['sections'],pd.DataFrame(data['sediments18']['grains']),data['sediments18']['plages']);state['config18saved']=(reach_geometry_id(tr),g,r)
     return p,state
 
 
@@ -1636,7 +1642,10 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         advanced=state.get('result17');tr=state.get('troncon11')
         if advanced and tr and advanced[0]==signature17(tr,p,advanced[1]):
             z.writestr('hydraulique_v17/lignes_eau.csv',advanced[2].to_csv(index=False,sep=';'));z.writestr('hydraulique_v17/hypotheses.json',json.dumps(advanced[1],ensure_ascii=False,indent=2));z.writestr('hydraulique_v17/LIRE.txt',LIMITS17)
-        z.writestr('LIRE.txt','HydroRestore V17 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        sed=sed18_current(tr,p,state)
+        if sed:
+            rows,parts=sed[3];z.writestr('sediments_v18/diagnostic.xlsx',sed18_excel(sed));z.writestr('sediments_v18/sections.csv',rows.to_csv(index=False,sep=';'));z.writestr('sediments_v18/seuils.csv',sed18_thresholds(rows).to_csv(index=False,sep=';'));z.writestr('sediments_v18/gradients.csv',sed18_gradients(rows).to_csv(index=False,sep=';'));z.writestr('sediments_v18/LIRE.txt',SED18_LIMITS)
+        z.writestr('LIRE.txt','HydroRestore V18 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -2676,6 +2685,9 @@ def report_long14(pdf,p,state):
         rows,panels=hm[4];settings=hm[2];n=int(rows['État'].eq('OK').sum());f=heading('Hydromorphologie | Mobilité',f'{n}/{len(rows)} sections-scénarios résolues · '+('Pas standards' if hm[3] else 'Hauteurs normales'));note(f,.87,f'Densité = {settings[0]:g} kg/m³ ; seuil de Shields = {settings[1]:g}. Granulométrie par section : voir classeur et JSON.');graph(f,[.14,.52,.72,.27],rows,'Shields D50 / seuil',1);graph(f,[.14,.18,.72,.24],rows,'Puissance spécifique (W/m²)');note(f,.11,'Seuil indicatif, aucune prédiction de transport solide.');pdf.savefig(f)
         f=heading('Hydromorphologie | Diversité hydraulique','Plages choisies, sans validation biologique');note(f,.87,f'Profondeur : {settings[2]:g}–{settings[3]:g} m ; vitesse : {settings[4]:g}–{settings[5]:g} m/s.');graph(f,[.14,.52,.72,.27],rows,'Surface dans les plages (%)');graph(f,[.14,.18,.72,.24],rows,'CV vitesse panneaux');note(f,.11,HM_LIMITS);pdf.savefig(f)
 
+    sed=sed18_current(tr,p,state)
+    if sed:
+        rows=sed[3][0];rows=rows[rows.Q_amont==p['Q']];f=heading('Sédiments | Diagnostic V18',f'Q amont = {p["Q"]:g} m³/s · hydraulique V17');note(f,.87,f'{rows["État transport"].eq("OK").sum()}/{len(rows)} capacités calculables. Lois et réglages par section : voir Excel et JSON.');graph(f,[.14,.54,.72,.24],rows,'Shields D50 / seuil',1);graph(f,[.14,.23,.72,.24],rows,'Puissance spécifique (W/m²)');note(f,.16,SED18_LIMITS);pdf.savefig(f)
 
 def quality_page14(st,p):
     st.header('Contrôle qualité du projet')
@@ -2818,9 +2830,12 @@ def gis_results(data,p,state):
     if saved and saved[0]==troncon_signature(tr,p):frames.append(('normale_locale',saved[1][0]))
     if gv and gv[0]==gvf_signature(tr,p,gv[1]):frames.append(('ligne_eau',gv[2][0]))
     if hm:frames.append(('hydromorphologie',hm[4][0]))
+    advanced=current17(tr,p,state);sed=sed18_current(tr,p,state)
+    if advanced:frames.append(('hydraulique_v17',advanced[2]))
+    if sed:frames.append(('sediments_v18',sed[3][0]))
     for module,frame in frames:
         for row in json.loads(frame.to_json(orient='records')):
-            r=pos[row['Section']]; props=dict(row,module=module,debit_m3s=p['Q'],axe_fictif=data['fictif'],source_axe=data['source'],version=VERSION)
+            r=pos[row['Section']]; props=dict(row,module=module,debit_m3s=row.get('Débit local (m³/s)',row.get('Débit (m³/s)',p['Q'])),axe_fictif=data['fictif'],source_axe=data['source'],version=VERSION)
             features.append(dict(type='Feature',geometry=dict(type='Point',coordinates=[r['lon'],r['lat']]),properties=props))
     return json.dumps(dict(type='FeatureCollection',features=features),ensure_ascii=False,allow_nan=False).encode(),len(features)
 
@@ -3234,3 +3249,172 @@ def v17_tests():
 
 def all_tests17():
     return pd.concat([all_tests16(),v17_tests()],ignore_index=True)
+
+# --- V18 : transport potentiel, sollicitation et diversité hydraulique ---
+SED18_LIMITS = ('Capacités potentielles de transport sur fond fixe, pour matériau non cohésif et largeur active du lit mineur. '
+    'Contrainte moyenne par panneau, fraction de frottement granulaire fournie par l’utilisateur (pas de séparation physique des traînées), '
+    'D50 représentatif et pas de masquage/exposition ni de tri granulométrique. MPM/Wong-Parker : charriage de matériaux grossiers ; '
+    'Engelund-Hansen : charge totale de sable relativement uniforme. Ne jamais additionner ou comparer directement ces deux types de charge. '
+    'Les gradients de capacité ne sont pas un bilan solide réel : aucun apport solide, stockage, érosion, dépôt ni évolution du fond n’est résolu. '
+    'Les classes profondeur-vitesse sont descriptives, pas des faciès morphologiques observés ni des habitats biologiquement validés. '
+    'Les seuils en débit sont encadrés par les débits simulés, sans interpolation ni extrapolation.')
+SED18_REF_MPM='https://www.hec.usace.army.mil/confluence/rasdocs/rassed1d/1d-sediment-transport-technical-reference-manual/computing-transport-capacity/sediment-transport-potential-functions/meyer-peter-mueller'
+SED18_REF_EH='https://www.hec.usace.army.mil/confluence/rasdocs/rassed1d/1d-sediment-transport-technical-reference-manual/computing-transport-capacity/sediment-transport-potential-functions/engelund-hansen'
+SED18_COLS=['Section','Scénario',*HM_GRAINS,'rho_s','theta_c','fraction_grains','loi','non_cohesif']
+SED18_METRICS=['Capacité (kg/s)','Shields D50 / seuil','Contrainte granulaire (Pa)','Puissance spécifique (W/m²)','Débit majeur (%)','Surface dans les plages (%)','CV vitesse panneaux','Largeur / profondeur moyenne']
+
+
+def sed18_defaults(sections,p):
+    g=hm_grains(sections,p['d50']);g['rho_s']=2650.;g['theta_c']=p['tc'];g['fraction_grains']=1.;g['loi']='MPM-WP';g['non_cohesif']=False
+    return g[SED18_COLS]
+
+
+def sed18_config(sections,frame,ranges):
+    if not set(SED18_COLS)<=set(frame.columns):raise ValueError('Paramètres sédimentaires incomplets.')
+    g=frame[SED18_COLS].copy();hm_validate_grains(sections,g)
+    nums=HM_GRAINS+['rho_s','theta_c','fraction_grains'];g[nums]=g[nums].apply(pd.to_numeric,errors='raise');a=g[nums].to_numpy(float)
+    if not np.isfinite(a).all() or not g.rho_s.between(1000.01,5000).all() or not g.theta_c.between(.001,.5).all() or not g.fraction_grains.between(0,1).all():raise ValueError('Masse volumique, seuil ou fraction de frottement granulaire invalides.')
+    if not g.loi.isin(['MPM','MPM-WP','EH','Aucune']).all() or not all(isinstance(v,(bool,np.bool_)) for v in g.non_cohesif):raise ValueError('Loi ou confirmation du matériau invalide.')
+    dmin,dmax,vmin,vmax=map(float,ranges);hm_settings((2650,.045,dmin,dmax,vmin,vmax))
+    return g.sort_values(['Section','Scénario']).reset_index(drop=True),(dmin,dmax,vmin,vmax)
+
+
+def sediment_curve18(frame):
+    """Log-linear interpolation of cumulative passing curve, no extrapolation."""
+    d=frame[['diametre_mm','passant_pct']].apply(pd.to_numeric,errors='raise').sort_values('diametre_mm');x=d.diametre_mm.to_numpy();y=d.passant_pct.to_numpy()
+    if not 3<=len(d)<=200 or not np.isfinite([x,y]).all() or np.any(x<=0) or np.any(np.diff(x)<=0) or np.any(np.diff(y)<=0) or y[0]<0 or y[-1]>100 or y[0]>16 or y[-1]<84:raise ValueError('3 à 200 diamètres positifs strictement croissants, passants strictement croissants dans [0,100], couvrant 16 à 84 %.')
+    return np.exp(np.interp([16,50,84],y,np.log(x)))
+
+
+def capacity18(law,d16,d50,d84,rhos,tau,v,width,confirmed):
+    """Mass capacity kg/s, grain sizes mm; empirical domain screening, not validation."""
+    if not np.isfinite([d16,d50,d84,rhos,tau,v,width]).all() or not 0<d16<=d50<=d84 or rhos<=RHO or min(tau,v,width)<0:raise ValueError('Variables de transport invalides.')
+    if law=='Aucune':return np.nan,'Loi désactivée'
+    if not confirmed:return np.nan,'Matériau non cohésif / fond compatible non confirmé'
+    D=d50/1000.;R=rhos/RHO-1;theta=tau/((rhos-RHO)*G*D)
+    if law in ('MPM','MPM-WP'):
+        # Conservative screening for the representative gravel approximation, not the full original calibration domain.
+        if not 2<=d50<=64:return np.nan,'MPM : D50 hors plage de sélection prudente 2–64 mm'
+        c,crit=(8.,.047) if law=='MPM' else (3.97,.0495)
+        q=c*max(theta-crit,0.)**1.5*np.sqrt(R*G*D**3)
+    elif law=='EH':
+        if not (.19<=d50<=.93 and d16>=.063 and d84<=2 and d84/d16<=4):return np.nan,'EH : sable quasi uniforme hors critères de sélection V18'
+        q=.05*v*v*np.sqrt(D/(G*R))*theta**1.5
+    else:raise ValueError('Loi inconnue.')
+    return float(q*rhos*width),'OK'
+
+
+def sed18_section(s,h,Q,zones,factor,weighted,grain,ranges):
+    r=state17(s,h,Q,zones,factor,weighted);geom,panels=panels17(s,tuple(zones));a,per,t=segment_geometry(geom,h);x=np.asarray(geom.x);parts=[];minor=[];eligible=variance=major=0.;dmin,dmax,vmin,vmax=ranges
+    for i,j,n in panels:
+        A,P,T=map(float,(a[i:j].sum(),per[i:j].sum(),t[i:j].sum()))
+        if min(A,P,T)<=0:continue
+        K=A*(A/P)**(2/3)/(n*factor);q=Q*K/r['K'];v=q/A;depth=A/T;is_minor=geom.left<=(x[i]+x[j])/2<=geom.right
+        tau=RHO*G*A/P*r['sf'];tg=tau*grain['fraction_grains'];ok=hm_depth_area(geom,h,range(i,j),dmin,dmax) if vmin<=v<=vmax else 0.
+        # Nine hydraulic classes, based on the user thresholds, not field facies.
+        label=('Peu profond' if depth<dmin else 'Intermédiaire' if depth<=dmax else 'Profond')+' / '+('Lent' if v<vmin else 'Intermédiaire' if v<=vmax else 'Rapide')
+        eligible+=ok;variance+=A*(v-r['V'])**2
+        if is_minor:minor.append((A,P,T,q,tg))
+        else:major+=q
+        parts.append({'Zone':'Lit mineur' if is_minor else 'Lit majeur','x début (m)':x[i],'x fin (m)':x[j],'Section active (m²)':A,'Largeur (m)':T,'Débit (m³/s)':q,'Vitesse (m/s)':v,'Profondeur moyenne (m)':depth,'Contrainte granulaire (Pa)':tg,'Classe hydraulique':label,'Surface dans les plages (m²)':ok})
+    if not minor:raise ValueError('Lit mineur actif insuffisant.')
+    am,pm,tm,qm,_=map(sum,zip(*minor));tau=RHO*G*am/pm*r['sf']*grain['fraction_grains'];rho=grain['rho_s'];tc=grain['theta_c'];critical=tau/((rho-RHO)*G*tc)*1000
+    # Aggregate representative minor channel capacity, consistent width/mean velocity.
+    cap,status=capacity18(grain['loi'],*(grain[k] for k in HM_GRAINS),rho,tau,qm/am,tm,grain['non_cohesif'])
+    omega=RHO*G*Q*r['sf'];m={'État transport':status,'Loi':grain['loi'],'Type de charge':'Totale' if grain['loi']=='EH' else 'Charriage' if grain['loi'] in ('MPM','MPM-WP') else 'Aucune','Capacité (kg/s)':cap,'Contrainte granulaire (Pa)':tau,'Pente de frottement (m/m)':r['sf'],'Puissance totale (W/m)':omega,'Puissance spécifique (W/m²)':omega/r['T'],'Diamètre critique (mm)':critical,'Largeur mineure active (m)':tm,'Débit mineur (m³/s)':qm,'Vitesse mineure (m/s)':qm/am,'Débit majeur (%)':100*major/Q,'Surface dans les plages (%)':100*eligible/r['A'],'CV vitesse panneaux':np.sqrt(variance/r['A'])/r['V'],'Largeur / profondeur moyenne':r['T']**2/r['A'],'Résidu débit panneaux (m³/s)':sum(v['Débit (m³/s)'] for v in parts)-Q}
+    if not grain['non_cohesif']:m['Diamètre critique (mm)']=np.nan
+    for k in ('D16','D50','D84'):m['Shields '+k+' / seuil']=critical/grain[k+' (mm)'] if grain['non_cohesif'] else np.nan
+    return m,parts
+
+
+def current17(data,p,state):
+    saved=state.get('result17')
+    try:return saved if data and saved and saved[0]==signature17(data,p,saved[1]) else None
+    except (ValueError,TypeError,KeyError):return None
+
+
+def sed18_signature(data,p,advanced,grains,ranges):
+    g,r=sed18_config(data['sections'],grains,ranges)
+    return hashlib.sha256(json.dumps([signature17(data,p,advanced[1]),advanced[2].to_json(orient='split',double_precision=15),g.to_dict('records'),r],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def sed18_diagnostic(data,p,advanced,grains,ranges):
+    ss=validate_troncon(data['sections']);grains,ranges=sed18_config(ss,grains,ranges);g=grains.set_index(['Section','Scénario']);cfg=advanced[1];rows=[];parts=[];hyd=advanced[2]
+    for q0 in sorted(hyd.Q_amont.unique()):
+        stage=hyd[hyd.Q_amont==q0].set_index(['Section','Scénario'])
+        for item in ss:
+            for w,name in [('avant','Avant'),('apres','Après')]:
+                ident=(item['section'],name);rr=stage.loc[ident];grain=g.loc[ident];base={'Section':ident[0],'Scénario':name,'PK (m)':item['pk_m'],'Q_amont':q0,'Débit local (m³/s)':rr['Débit (m³/s)']};row={**base,'État':'OK','État transport':'Non calculé','Loi':grain.loi,'Type de charge':'Totale' if grain.loi=='EH' else 'Charriage' if grain.loi in ('MPM','MPM-WP') else 'Aucune',**{k:np.nan for k in SED18_METRICS+['Shields D16 / seuil','Shields D84 / seuil']}}
+                try:
+                    if rr['État']!='OK':raise ValueError('Hydraulique non résolue : '+str(rr['État']))
+                    m,pp=sed18_section(item[w],float(rr['Cote eau (m)']),float(rr['Débit (m³/s)']),cfg['zones'].get(ident[0]+'|'+w,()),cfg['factor'],cfg['weighted'],grain,ranges)
+                    if not np.isclose(m['Pente de frottement (m/m)'],rr['Pente de frottement (m/m)'],rtol=1e-8,atol=1e-12):raise ValueError('Incohérence avec le calcul V17.')
+                    row.update(m);parts.extend({**base,**v} for v in pp)
+                except (ValueError,KeyError,TypeError) as e:row['État']=str(e)
+                rows.append(row)
+    return pd.DataFrame(rows),pd.DataFrame(parts)
+
+
+def sed18_thresholds(rows):
+    out=[]
+    for (sec,sc),d in rows.groupby(['Section','Scénario'],sort=False):
+        d=d.sort_values('Q_amont');qs=d.Q_amont.to_numpy(float)
+        for size in ('D16','D50','D84'):
+            v=d['Shields '+size+' / seuil'].where(d['État']=='OK').to_numpy(float);above=np.flatnonzero(v>=1);lo=hi=np.nan
+            if not len(above):status='Non atteint sur la grille' if np.isfinite(v).all() else 'Indéterminé (données ou états manquants)'
+            else:
+                i=above[0];hi=qs[i]
+                if i==0:status='Atteint dès le premier débit testé'
+                elif np.isfinite(v[:i]).all():lo=qs[i-1];status='Premier franchissement échantillonné'
+                else:status='Atteint ; borne basse indéterminée'
+            if np.any((v[:-1]>=1)&(v[1:]<1)):status+=' ; non monotone sur la grille'
+            out.append({'Section':sec,'Scénario':sc,'Diamètre':size,'Q amont inférieur testé (m³/s)':lo,'Q amont atteint testé (m³/s)':hi,'Diagnostic':status})
+    return pd.DataFrame(out)
+
+
+def sed18_gradients(rows):
+    out=[]
+    for (q,sc),d in rows.groupby(['Q_amont','Scénario'],sort=False):
+        records=d.sort_values('PK (m)').to_dict('records')
+        for a,b in zip(records,records[1:]):
+            good=a['État transport']==b['État transport']=='OK' and a['Loi']==b['Loi'];delta=b['Capacité (kg/s)']-a['Capacité (kg/s)'] if good else np.nan
+            out.append({'Q_amont':q,'Scénario':sc,'Bief':a['Section']+' → '+b['Section'],'PK amont (m)':a['PK (m)'],'PK aval (m)':b['PK (m)'],'Loi':a['Loi'] if good else 'Non comparable','Variation capacité (kg/s)':delta,'Gradient capacité (kg/s/m)':delta/(b['PK (m)']-a['PK (m)']),'Lecture':'Capacité croissante' if good and delta>1e-9 else 'Capacité décroissante' if good and delta< -1e-9 else 'Capacité stable' if good else 'Non calculable'})
+    return pd.DataFrame(out)
+
+
+def sed18_paired(rows):
+    a=rows[rows.Scénario=='Avant'].set_index(['Q_amont','Section']);b=rows[rows.Scénario=='Après'].set_index(['Q_amont','Section']);ok=a['État'].eq('OK')&b['État'].eq('OK');c=pd.DataFrame({'PK (m)':a['PK (m)'],'Hydraulique comparable':ok,'Transport comparable':ok&a['État transport'].eq('OK')&b['État transport'].eq('OK')&a.Loi.eq(b.Loi)})
+    for k in SED18_METRICS:c[k+' · après − avant']=(b[k]-a[k]).where(c['Transport comparable'] if k=='Capacité (kg/s)' else ok)
+    return c.reset_index()
+
+
+def sed18_current(data,p,state):
+    saved=state.get('result18');adv=current17(data,p,state)
+    try:return saved if adv and saved and saved[0]==sed18_signature(data,p,adv,saved[1],saved[2]) else None
+    except (ValueError,KeyError,TypeError):return None
+
+
+def sed18_excel(saved):
+    _,g,r,(rows,parts)=saved;buf=io.BytesIO()
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        for name,f in [('Sections',rows),('Panneaux',parts),('Seuils de debit',sed18_thresholds(rows)),('Gradients',sed18_gradients(rows)),('Ecarts apparies',sed18_paired(rows)),('Granulometrie',g)]:f.to_excel(w,sheet_name=name,index=False)
+        pd.DataFrame({'Paramètre':['Profondeur min m','Profondeur max m','Vitesse min m/s','Vitesse max m/s','Limites','Référence MPM','Référence EH'],'Valeur':[*r,SED18_LIMITS,SED18_REF_MPM,SED18_REF_EH]}).to_excel(w,sheet_name='Hypotheses',index=False)
+    return buf.getvalue()
+
+
+def v18_tests():
+    checks=[]
+    def ck(n,v):checks.append({'Test':'V18 : '+n,'Réussi':bool(v)})
+    d=.02;rho=2650.;t=.1*(rho-RHO)*G*d;cap,status=capacity18('MPM-WP',10,20,40,rho,t,1,8,True);ck('Wong-Parker analytique',status=='OK' and np.isclose(cap,3.97*(.1-.0495)**1.5*np.sqrt(1.65*G*d**3)*rho*8));ck('MPM original',np.isclose(capacity18('MPM',10,20,40,rho,t,1,8,True)[0],8*(.1-.047)**1.5*np.sqrt(1.65*G*d**3)*rho*8));ck('charriage nul sous seuil',capacity18('MPM',10,20,40,rho,t*.1,1,8,True)[0]==0);ck('pas de capacité sans confirmation',np.isnan(capacity18('MPM',10,20,40,rho,t,1,8,False)[0]));ck('EH refus gravier',np.isnan(capacity18('EH',10,20,40,rho,t,1,8,True)[0]));tau=.2*(rho-RHO)*G*.0005;ck('EH analytique',np.isclose(capacity18('EH',.3,.5,.7,rho,tau,2,8,True)[0],.05*4*np.sqrt(.0005/(G*1.65))*.2**1.5*rho*8));ck('interpolation granulométrique',np.allclose(sediment_curve18(pd.DataFrame({'diametre_mm':[1,4,16],'passant_pct':[16,50,84]})),[1,4,16]));
+    p=make_default_project18();data={'sections':demo_troncon(),'aligned':True,'reference':'fictif','source':'test'};cfg=config17(data['sections'],{'mode':'cote','stage':101.7,'inflows':{'P03':(2.,101.85,.01)},'zones':{'P01|avant':[(data['sections'][0]['avant'].left,data['sections'][0]['avant'].right,.04)]}});hyd=pd.concat([compare17(data,q,cfg).assign(Q_amont=q) for q in (10.,20.)],ignore_index=True);adv=(signature17(data,p,cfg),cfg,hyd);g=sed18_defaults(data['sections'],p);g['non_cohesif']=True;r=(.2,1.5,.2,1.);rows,parts=sed18_diagnostic(data,p,adv,g,r);saved=(sed18_signature(data,p,adv,g,r),g,r,(rows,parts));state={'result17':adv,'result18':saved}
+    ck('20 états hydrauliques',len(rows)==20 and rows['État'].eq('OK').all());ck('débits latéraux transmis',rows.loc[(rows.Q_amont==20)&(rows.Section=='P03'),'Débit local (m³/s)'].eq(22).all());ck('conservation des débits panneaux',rows['Résidu débit panneaux (m³/s)'].abs().max()<1e-9);ck('fraction majeure bornée',rows['Débit majeur (%)'].between(0,100).all());ck('surface bornée',rows['Surface dans les plages (%)'].between(0,100).all());ck('frottement V17 transmis',np.allclose(rows.sort_values(['Q_amont','Section','Scénario'])['Pente de frottement (m/m)'],hyd.sort_values(['Q_amont','Section','Scénario'])['Pente de frottement (m/m)']));ck('gradient par bief',len(sed18_gradients(rows))==16);ck('comparaison appariée',len(sed18_paired(rows))==10);ck('seuils trois diamètres',len(sed18_thresholds(rows))==30);ck('signature valide',sed18_current(data,p,state) is not None);ck('débit modifié invalide',sed18_current(data,dict(p,Q=21),state) is None);ck('grille modifiée invalide',sed18_current(data,p,dict(state,result17=(adv[0],cfg,hyd.iloc[:10]))) is None);ck('classeur valide',zipfile.is_zipfile(io.BytesIO(sed18_excel(saved))));
+    sample=pd.DataFrame({'Section':['A']*3,'Scénario':['Avant']*3,'Q_amont':[1,2,3],'État':['OK']*3,**{'Shields '+k+' / seuil':[.5,1.2,.9] for k in ('D16','D50','D84')}});th=sed18_thresholds(sample);ck('encadrement sans interpolation',th['Q amont inférieur testé (m³/s)'].eq(1).all() and th['Q amont atteint testé (m³/s)'].eq(2).all() and th.Diagnostic.str.contains('non monotone').all())
+    return pd.DataFrame(checks)
+
+
+def make_default_project18():
+    return {'nom':'Test V18','Q':20.,'d50':20.,'tc':.045,'avant':default_profile(False),'apres':default_profile(True)}
+
+
+def all_tests18():
+    return pd.concat([all_tests17(),v18_tests()],ignore_index=True)

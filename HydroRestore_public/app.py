@@ -3,7 +3,7 @@ from hydrorestore_core import *
 NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Cartographie V15','Cartographie SIG','map',False)]),
  ('Restauration','edit',[('Éditeur de restauration','Atelier de restauration','edit',True)]),
- ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
+ ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
 
@@ -54,6 +54,7 @@ def stale_notice16(st,p,page):
         if v and v[0]!=troncon_signature(tr,p):messages.append('Diagnostic du tronçon')
         if g and g[0]!=gvf_signature(tr,p,g[1]):messages.append('Lignes d’eau')
         if state.get('hm13result') and not hm_current(tr,p,state):messages.append('Hydromorphologie')
+    if page in ('Sédiments V18','Exports et sauvegarde','Contrôle qualité V14') and state.get('result18') and not sed18_current(tr,p,state):messages.append('Transport sédimentaire V18')
     if messages:st.warning('À recalculer : '+', '.join(messages)+'. Les paramètres du projet ont changé.')
 
 def workspace():
@@ -85,10 +86,13 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V17.0</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V18.0</span></div>',unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
     def go_to(target):st.session_state.hr_page=target
     page=st.session_state.hr_page
+    if page!='Sédiments V18':
+        for k in list(st.session_state.keys()):
+            if k.startswith('baseline18'):st.session_state.pop(k,None)
     if page!='Hydraulique V17':
         for k in list(st.session_state.keys()):
             if k.startswith('baseline17'):st.session_state.pop(k,None)
@@ -212,6 +216,8 @@ def workspace():
         gis_page(st,p,rev)
     elif page=='Hydromorphologie V13':
         hm_page(st,p,rev)
+    elif page=='Sédiments V18':
+        sediment_page18(st,p,rev)
     elif page=='Hydraulique V17':
         advanced_page17(st,p,rev)
     elif page=='Lignes eau V12':
@@ -332,7 +338,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17','config18saved','result18']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -367,6 +373,7 @@ def workspace():
         quality_page14(st,p)
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V18 :** transport potentiel et diversité hydraulique à partir des états V17, seuils échantillonnés et gradients de capacité. '+SED18_LIMITS+' [MPM]('+SED18_REF_MPM+') · [Engelund-Hansen]('+SED18_REF_EH+').')
         st.markdown('**V17 :** module indépendant de pas standards avec alpha variable, rugosités par zone, apports, courbe de tarage et calage exploratoire. '+LIMITS17)
         st.markdown('**V16 :** navigation en cinq espaces, modes débutant/expert, assistant de création, annulation/rétablissement dans l’atelier, contrôle CSV, progression des calculs et exports principaux à la demande. Les profils du projet courant et ceux du tronçon restent des objets distincts ; les transferts passent par l’atelier.')
         st.markdown('**V15 :** cartographie WGS84, axe GeoJSON/KML/CSV, calcul du chaînage par projection locale, export SIG. '+GIS_LIMITS+' [IGN Géoplateforme](https://data.geopf.fr/) · [Plotly MapLibre](https://plotly.com/python/mapbox-layers/).')
@@ -383,7 +390,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests17();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests18();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -481,6 +488,91 @@ def advanced_page17(st,p,rev):
         st.latex(r'\alpha=\frac{\sum_i A_i V_i^3}{A V^3},\quad H=z_{eau}+\alpha V^2/(2g)')
         st.latex(r'Q_d=Q_u+Q_l,\quad Q_dH_d=Q_uH_u+Q_lH_l-\bar Q(h_f+h_t+h_m)')
         st.markdown('Le second bilan est une approximation propre à HydroRestore pour les apports répartis. [USACE — subdivision des sections](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.1/theoretical-basis-for-one-dimensional-and-two-dimensional-hydrodynamic-calculations/1d-steady-flow-water-surface-profiles/cross-section-subdivision-for-conveyance-calculations).')
+
+
+
+def sediment_page18(st,p,rev):
+    st.header('Transport sédimentaire · V18')
+    st.caption('Mobilité, capacité de transport et conditions hydrauliques à partir des derniers états calculés par le moteur V17.')
+    state=st.session_state;data=state.get('troncon11');adv=current17(data,p,state)
+    if not adv:
+        st.info('Calculer d’abord les lignes d’eau avancées dans Hydraulique avancée. Ajouter plusieurs débits amont si vous souhaitez encadrer les seuils de mobilité.')
+        if st.button('Ouvrir Hydraulique avancée',key='go18'):
+            state.hr_page='Hydraulique V17';st.rerun()
+        return
+    ss=validate_troncon(data['sections']);gid=reach_geometry_id(data);key=gid[:12]+str(rev);saved=state.get('config18saved');g,r=(saved[1],saved[2]) if saved and saved[0]==gid else (sed18_defaults(ss,p),(.2,1.5,.2,1.))
+    # Keep data_editor input stable for a page visit, including after a submitted form.
+    bk='baseline18'+key
+    if bk not in state:state[bk]=(g.copy(),r)
+    g,r=state[bk]
+    st.caption('Débits amont calculés (m³/s) : '+', '.join(f'{q:g}' for q in sorted(adv[2].Q_amont.unique()))+' · Source : '+data['source'])
+    with st.expander('Importer une courbe granulométrique cumulée'):
+        st.caption('CSV diametre_mm,passant_pct ; interpolation logarithmique des D16, D50 et D84. Le CSV doit couvrir 16–84 %. Reporter les valeurs dans le tableau. La courbe brute n’est pas sauvegardée.')
+        st.download_button('Modèle CSV fictif','diametre_mm;passant_pct\n1;0\n5;16\n20;50\n50;84\n100;100\n','modele_granulometrie.csv',on_click='ignore')
+        f=guarded_upload16(st,'Courbe granulométrique CSV',type='csv',key='graincurve18'+key)
+        if f:
+            try:
+                c=pd.read_csv(f,sep=None,engine='python');d=sediment_curve18(c);st.write({k:round(float(v),3) for k,v in zip(HM_GRAINS,d)});fig=go.Figure(go.Scatter(x=c.diametre_mm,y=c.passant_pct,mode='lines+markers'));fig.update_layout(xaxis_type='log',xaxis_title='Diamètre (mm)',yaxis_title='Passant cumulé (%)',height=280);st.plotly_chart(fig,width='stretch')
+            except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    with st.form('sedform18'+key):
+        st.subheader('Matériaux par section et scénario')
+        st.caption('rho_s en kg/m³ ; theta_c = seuil de mobilité de Shields choisi (indépendant des seuils fixes MPM). fraction_grains = fraction de la contrainte totale attribuée aux grains (0 à 1). Confirmer matériau non cohésif et compatibilité avec la loi choisie. Valeurs initiales fictives.')
+        gt=st.data_editor(g,disabled=['Section','Scénario'],hide_index=True,width='stretch',key='sedtable18'+key,column_config={'loi':st.column_config.SelectboxColumn(options=['MPM','MPM-WP','EH','Aucune']),'non_cohesif':st.column_config.CheckboxColumn('Matériau compatible confirmé'),'fraction_grains':st.column_config.NumberColumn(min_value=0.,max_value=1.,format='%.3f'),'theta_c':st.column_config.NumberColumn(format='%.4f')})
+        st.caption('MPM et MPM-WP : charriage. EH : charge totale. V18 refuse les matériaux hors de critères granulométriques prudents ; ces critères ne garantissent pas la validité d’une loi.')
+        confirm=st.checkbox('Confirmer toutes les lignes comme matériaux compatibles pour cette étude (hypothèse à justifier)',value=False)
+        st.subheader('Plages de conditions hydrauliques')
+        cols=st.columns(4);dmin=cols[0].number_input('Profondeur min (m)',0.,100.,float(r[0]));dmax=cols[1].number_input('Profondeur max (m)',0.,100.,float(r[1]));vmin=cols[2].number_input('Vitesse min (m/s)',0.,100.,float(r[2]));vmax=cols[3].number_input('Vitesse max (m/s)',0.,100.,float(r[3]))
+        submit=st.form_submit_button('Calculer le diagnostic sédimentaire',type='primary')
+    if submit:
+        state.pop('result18',None)
+        try:
+            if confirm:gt=gt.copy();gt['non_cohesif']=True
+            gg,rr=sed18_config(ss,gt,(dmin,dmax,vmin,vmax));state['config18saved']=(gid,gg,rr)
+            with st.spinner('Calcul des capacités et des indicateurs par section…'):
+                results=sed18_diagnostic(data,p,adv,gg,rr);state['result18']=(sed18_signature(data,p,adv,gg,rr),gg,rr,results)
+        except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    result=sed18_current(data,p,state)
+    if not result:st.info('Valider les réglages et calculer le diagnostic.');return
+    rows,parts=result[3];q=st.selectbox('Débit amont affiché (m³/s)',list(rows.Q_amont.unique()),key='sedq18'+key);d=rows[rows.Q_amont==q];valid=d['État'].eq('OK');ok=d['État transport'].eq('OK');cols=st.columns(3);cols[0].metric('Hydraulique résolue',f'{valid.sum()}/{len(d)}');cols[1].metric('Capacités calculables',f'{ok.sum()}/{len(d)}');cols[2].metric('D50 au seuil ou au-dessus',f'{d["Shields D50 / seuil"].ge(1).sum()}/{d["Shields D50 / seuil"].notna().sum()}')
+    st.caption('Résultats des derniers réglages validés ; recalculer après toute modification.')
+    if not ok.all():st.warning('Certaines capacités sont indisponibles : consulter la colonne État transport. Une valeur manquante n’est pas un transport nul.')
+    tabs=st.tabs(['Mobilité et transport','Seuils de débit','Gradients et comparaison','Diversité hydraulique','Données et exports'])
+    with tabs[0]:
+        st.plotly_chart(hm_figure(d,['Shields D50 / seuil','Contrainte granulaire (Pa)','Puissance spécifique (W/m²)']),width='stretch')
+        fig=go.Figure()
+        for (law,sc),_ in d[ok].groupby(['Loi','Scénario']):
+            a=d[d.Scénario==sc].sort_values('PK (m)');fig.add_scatter(x=a['PK (m)'],y=a['Capacité (kg/s)'].where(a.Loi.eq(law)&a['État transport'].eq('OK')),name=f'{sc} · {law}',mode='markers',connectgaps=False)
+        fig.update_layout(xaxis_title='PK (m)',yaxis_title='Capacité potentielle (kg/s)',height=380);st.plotly_chart(fig,width='stretch');st.caption('Lois et types de charge distincts ; ne pas sommer les capacités entre sections ou comparer charriage et charge totale.')
+        st.dataframe(d[['Section','Scénario','Loi','Type de charge','État','État transport','Capacité (kg/s)','Shields D16 / seuil','Shields D50 / seuil','Shields D84 / seuil']].round(5),hide_index=True,width='stretch')
+    with tabs[1]:
+        st.caption('Premier débit amont testé atteignant le seuil, pas un débit critique exact. Les apports latéraux restent ceux du calcul V17.')
+        st.dataframe(sed18_thresholds(rows),hide_index=True,width='stretch')
+        sec=st.selectbox('Section à examiner',[x['section'] for x in ss],key='sedsec18'+key);fig=go.Figure()
+        for name,color in COLORS.items():
+            a=rows[(rows.Section==sec)&(rows.Scénario==name)].sort_values('Q_amont');fig.add_scatter(x=a.Q_amont,y=a['Shields D50 / seuil'],mode='lines+markers',name=name,line=dict(color=color),connectgaps=False)
+        fig.add_hline(y=1,line_dash='dot');fig.update_layout(xaxis_title='Q amont (m³/s)',yaxis_title='Shields D50 / seuil',height=340);st.plotly_chart(fig,width='stretch')
+    with tabs[2]:
+        st.subheader('Gradients longitudinaux de capacité');st.dataframe(sed18_gradients(d).round(6),hide_index=True,width='stretch');st.caption('Capacité aval moins capacité amont ; ce gradient ne prédit pas l’érosion ou le dépôt effectif. Pas de bilan sédimentaire réel sans flux entrants et sortants mesurés ou modélisés.')
+        st.subheader('Comparaison multicritère avant/après');st.dataframe(sed18_paired(d).round(5),hide_index=True,width='stretch');st.caption('Pas de score global : interpréter les écarts selon les objectifs du projet.')
+    with tabs[3]:
+        st.plotly_chart(hm_figure(d,['Débit majeur (%)','Surface dans les plages (%)','CV vitesse panneaux']),width='stretch')
+        if not parts.empty:
+            a=parts[parts.Q_amont==q];classes=a.groupby(['Section','Scénario','Classe hydraulique'],as_index=False)['Section active (m²)'].sum();classes['Part de section (%)']=100*classes['Section active (m²)']/classes.groupby(['Section','Scénario'])['Section active (m²)'].transform('sum');st.dataframe(classes.round(3),hide_index=True,width='stretch')
+        st.caption('Classes indicatives profondeur-vitesse par panneau. Le débit majeur représente une sollicitation hydraulique, pas une preuve de connexion longitudinale du lit majeur.')
+        gis=state.get('gis15')
+        if gis:
+            try:
+                geo=gis_validate(gis,ss);length,direct,sinu=gis_metrics(geo['axis']);st.metric('Sinuosité de l’axe SIG',f'{sinu:.3f}' if sinu is not None else 'Indéterminée');st.caption('Sinuosité calculée sur l’axe SIG unique, pas une comparaison morphologique avant/après.')
+            except (KeyError,ValueError,TypeError):st.caption('Axe SIG non exploitable pour le tronçon actuel.')
+    with tabs[4]:
+        st.dataframe(d.round(5),hide_index=True,width='stretch');st.download_button('Exporter Excel V18',sed18_excel(result),'sediments_v18.xlsx',on_click='ignore');st.download_button('Exporter toutes les sections CSV',rows.to_csv(index=False,sep=';'),'sediments_v18.csv',on_click='ignore')
+    st.warning(SED18_LIMITS)
+    with st.expander('Équations et références'):
+        st.latex(r'\tau_g=f_g\rho g R_m S_f,\quad \theta=\tau_g/((\rho_s-\rho)gD)')
+        st.latex(r'q_b^*=8(\theta-0.047)_+^{1.5},\quad q_{b,WP}^*=3.97(\theta-0.0495)_+^{1.5}')
+        st.latex(r'Q_{s,b}=\rho_s B_m q_b^*\sqrt{g(s-1)D^3}')
+        st.latex(r'Q_{s,EH}=0.05\rho_s B_m V_m^2\sqrt{D/(g(s-1))}\theta^{1.5}')
+        st.markdown('[USACE — Meyer-Peter Müller]('+SED18_REF_MPM+') · [USACE — Engelund-Hansen]('+SED18_REF_EH+')')
 
 
 if __name__=='__main__':
