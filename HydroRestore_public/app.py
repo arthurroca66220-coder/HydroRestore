@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '12.1'
+VERSION = '13.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -1589,7 +1589,10 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         gv=state.get('gvf12result'); tr=state.get('troncon11')
         if gv and tr and gv[0]==gvf_signature(tr,p,gv[1]):
             z.writestr('troncon/lignes_eau.xlsx',gvf_export(tr,p,gv[1],gv[2]));z.writestr('troncon/lignes_eau.csv',gv[2][0].to_csv(index=False,sep=';'))
-        z.writestr('LIRE.txt','HydroRestore V12 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        hm=hm_current(tr,p,state)
+        if hm:
+            hr,hp=hm[4];z.writestr('hydromorphologie/sections.csv',hr.to_csv(index=False,sep=';'));z.writestr('hydromorphologie/panneaux.csv',hp.to_csv(index=False,sep=';'));z.writestr('hydromorphologie/diagnostic.xlsx',hm_excel(hr,hp,hm[1],hm[2]))
+        z.writestr('LIRE.txt','HydroRestore V13 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -2278,6 +2281,229 @@ def v121_tests():
     return pd.DataFrame(rows)
 
 
+# --- V13 : diagnostic hydromorphologique longitudinal, géométrie fixe ---
+HM_LIMITS = ('Indicateurs hydrauliques exploratoires à fond fixe. Shields utilise la contrainte moyenne du lit mineur, '
+             'incluant la résistance de forme : ni débit solide, ni érosion, ni dépôt prédit. Les vitesses par panneau '
+             'sont des moyennes issues de la répartition de débitance de Manning, non des vitesses locales mesurées. '
+             'Les plages profondeur/vitesse sont choisies par l’utilisateur, sans courbe de préférence biologique. '
+             'Les résultats ne constituent pas une évaluation de l’état écologique.')
+HM_GRAINS=['D16 (mm)','D50 (mm)','D84 (mm)']
+HM_METRICS=['Contrainte mineure (Pa)','Puissance totale (W/m)','Puissance spécifique (W/m²)',
+            'Diamètre critique indicatif (mm)','Shields D50 / seuil','Largeur / profondeur moyenne',
+            'CV vitesse panneaux','Surface dans les plages (%)','Débit majeur (%)']
+
+
+def hm_grains(sections,d50):
+    return pd.DataFrame([{'Section':i['section'],'Scénario':name, 'D16 (mm)':max(.01,d50/4),
+                          'D50 (mm)':d50,'D84 (mm)':min(2000.,d50*2.5)}
+                         for i in sections for name in COLORS])
+
+
+def hm_validate_grains(sections,frame):
+    cols=['Section','Scénario']+HM_GRAINS
+    if not set(cols)<=set(frame.columns):raise ValueError('Colonnes granulométriques manquantes.')
+    d=frame[cols].copy();d[HM_GRAINS]=d[HM_GRAINS].apply(pd.to_numeric,errors='raise')
+    expected={(i['section'],name) for i in sections for name in COLORS}
+    if len(d)!=len(expected) or set(map(tuple,d[['Section','Scénario']].to_numpy()))!=expected:
+        raise ValueError('Une granulométrie est nécessaire pour chaque section et scénario.')
+    a=d[HM_GRAINS].to_numpy(float)
+    if not np.isfinite(a).all() or (a<.01).any() or (a>2000).any() or (np.diff(a,axis=1)<0).any():
+        raise ValueError('Respecter 0,01 ≤ D16 ≤ D50 ≤ D84 ≤ 2000 mm.')
+    return d.sort_values(['Section','Scénario']).reset_index(drop=True)
+
+
+def hm_settings(settings):
+    rho_s,tc,dmin,dmax,vmin,vmax=map(float,settings)
+    if not np.isfinite([rho_s,tc,dmin,dmax,vmin,vmax]).all() or not (RHO<rho_s<=5000 and .001<=tc<=.5 and 0<=dmin<dmax<=100 and 0<=vmin<vmax<=100):
+        raise ValueError('Densité, seuil ou plages hydrauliques invalides.')
+    return rho_s,tc,dmin,dmax,vmin,vmax
+
+
+def hm_depth_area(s,h,indices,dmin,dmax):
+    """Area of water-column strips whose *total local depth* lies in [dmin,dmax]."""
+    x=np.asarray(s.x); z=np.asarray(s.z); total=0.; active=active_segments(s,h)
+    for i in indices:
+        if not active[i]:continue
+        a,b=h-z[i],h-z[i+1];dx=x[i+1]-x[i]
+        if abs(b-a)<1e-14:
+            if a>0 and dmin<=a<=dmax:total+=dx*a
+        else:
+            low=max(min(a,b),dmin,0.); high=min(max(a,b),dmax)
+            if high>low:total+=dx*(high**2-low**2)/(2*abs(b-a))
+    return float(total)
+
+
+def hm_section(s,h,Q,grains,settings):
+    rho_s,tc,dmin,dmax,vmin,vmax=hm_settings(settings)
+    grains=np.asarray(grains,float)
+    if grains.shape!=(3,) or not np.isfinite(grains).all() or (grains<.01).any() or (grains>2000).any() or (np.diff(grains)<0).any():raise ValueError('Granulométrie invalide.')
+    r=gvf_state(s,h,Q); groups=panel_parts(s,h); idx=panel_indices(s)
+    am=sum(a for a,_,_,_ in groups[1]);pm=sum(per for _,per,_,_ in groups[1]);tm=sum(w for _,_,w,_ in groups[1]);
+    if min(am,pm,tm)<=0:raise ValueError('Lit mineur actif insuffisant.')
+    tau=RHO*G*(am/pm)*r['sf']; omega=RHO*G*Q*r['sf']; critical=tau/((rho_s-RHO)*G*tc)*1000
+    rows=[]; suitability=0.; major=0.; variance=0.; vmean=r['V']
+    for zone,group,indices in zip(('Rive gauche','Lit mineur','Rive droite'),groups,idx):
+        for (a,per,w,n),(i,j,_) in zip(group,indices):
+            if min(a,per,w)<=0:continue
+            k=a*(a/per)**(2/3)/n;q=Q*k/r['K'];v=q/a
+            eligible=hm_depth_area(s,h,range(i,j),dmin,dmax) if vmin<=v<=vmax else 0.
+            suitability+=eligible;variance+=a*(v-vmean)**2
+            if zone!='Lit mineur':major+=q
+            rows.append({'Zone':zone,'x début (m)':s.x[i],'x fin (m)':s.x[j],'Manning n':n,'Section active (m²)':a,'Largeur active (m)':w,'Profondeur moyenne (m)':a/w,'Débit (m³/s)':q,'Vitesse moyenne (m/s)':v,'Surface dans les plages (m²)':eligible})
+    m={'Cote eau (m)':h,'Pente de frottement (m/m)':r['sf'],'Contrainte mineure (Pa)':tau,'Puissance totale (W/m)':omega,'Puissance spécifique (W/m²)':omega/r['T'],'Diamètre critique indicatif (mm)':critical,'Largeur / profondeur moyenne':r['T']**2/r['A'],'CV vitesse panneaux':np.sqrt(variance/r['A'])/vmean,'Surface dans les plages (%)':100*min(suitability,r['A'])/r['A'],'Débit majeur (%)':100*major/Q,'Section active (m²)':r['A'],'Largeur active (m)':r['T'],'Vitesse moyenne (m/s)':vmean,'Profondeur moyenne (m)':r['A']/r['T'],'Seuil Shields':tc,'Densité grains (kg/m³)':rho_s}
+    for label,d in zip(('D16','D50','D84'),grains):
+        m[label+' (mm)']=float(d);m['Shields '+label+' / seuil']=critical/d
+    return m,rows
+
+
+def hm_diagnostic(data,p,grains,settings,gvrows=None):
+    sections=validate_troncon(data['sections']);grains=hm_validate_grains(sections,grains);settings=hm_settings(settings)
+    g=grains.set_index(['Section','Scénario']); stages=None if gvrows is None else gvrows.set_index(['Section','Scénario']);rows=[];panels=[]
+    for item in sections:
+        for k,name in [('avant','Avant'),('apres','Après')]:
+            s=item[k];ident=(item['section'],name); base={'Section':ident[0],'PK (m)':item['pk_m'],'Scénario':name,'Origine hydraulique':'Normale locale' if stages is None else 'Pas standards V12'}
+            row={**base,'État':'OK',**{m:np.nan for m in HM_METRICS+['Shields D16 / seuil','Shields D84 / seuil']}}
+            try:
+                if stages is None:h=reach_result(s,p['Q'],p['d50'],p['tc'])['Cote eau (m)']
+                else:
+                    rr=stages.loc[ident]
+                    if rr['État']!='OK':raise ValueError('Ligne d’eau non résolue : '+str(rr['État']))
+                    h=float(rr['Cote eau (m)'])
+                m,parts=hm_section(s,h,p['Q'],g.loc[ident,HM_GRAINS].to_numpy(float),settings);row.update(m);panels.extend({**base,**v} for v in parts)
+            except (ValueError,KeyError) as exc:row['État']=str(exc)
+            rows.append(row)
+    return pd.DataFrame(rows),pd.DataFrame(panels)
+
+
+def hm_paired(rows):
+    a=rows[rows['Scénario']=='Avant'].set_index('Section');b=rows[rows['Scénario']=='Après'].set_index('Section');ok=(a['État']=='OK')&(b['État']=='OK');out=pd.DataFrame({'PK (m)':a['PK (m)'],'Comparables':ok})
+    for m in HM_METRICS:out[m+' · après − avant']=(b[m]-a[m]).where(ok)
+    return out.reset_index()
+
+
+def hm_signature(data,p,grains,settings,gv=None):
+    frame=hm_validate_grains(validate_troncon(data['sections']),grains)
+    return hashlib.sha256(json.dumps([troncon_signature(data,p),frame.to_dict('records'),list(hm_settings(settings)),gv],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def hm_current(data,p,state):
+    saved=state.get('hm13result')
+    if not saved or not data:return None
+    try:
+        signature,grains,settings,gv,result=saved
+        if gv is not None:
+            v=state.get('gvf12result')
+            if not v or v[0]!=gv or gvf_signature(data,p,v[1])!=gv:return None
+        return saved if signature==hm_signature(data,p,grains,settings,gv) else None
+    except (ValueError,KeyError,TypeError):return None
+
+
+def hm_excel(rows,panels,grains,settings):
+    buf=io.BytesIO()
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        rows.to_excel(w,sheet_name='Sections',index=False);panels.to_excel(w,sheet_name='Panneaux',index=False);hm_paired(rows).to_excel(w,sheet_name='Ecarts apparies',index=False);grains.to_excel(w,sheet_name='Granulometrie',index=False)
+        pd.DataFrame({'Paramètre':['Densité grains kg/m³','Seuil Shields','Profondeur min m','Profondeur max m','Vitesse min m/s','Vitesse max m/s','Limites'],'Valeur':[*settings,HM_LIMITS]}).to_excel(w,sheet_name='Hypotheses',index=False)
+    return buf.getvalue()
+
+
+def hm_figure(rows,metrics):
+    fig=make_subplots(rows=len(metrics),cols=1,shared_xaxes=True,subplot_titles=metrics,vertical_spacing=.10 if len(metrics)>1 else .05)
+    for j,m in enumerate(metrics):
+        for name,color in COLORS.items():
+            d=rows[rows['Scénario']==name].sort_values('PK (m)');fig.add_scatter(x=d['PK (m)'],y=d[m],mode='lines+markers',name=name,legendgroup=name,showlegend=j==0,line=dict(color=color),connectgaps=False,row=j+1,col=1)
+        if m.startswith('Shields '):fig.add_hline(y=1,line_dash='dot',row=j+1,col=1)
+    fig.update_xaxes(title_text='PK (m)',row=len(metrics),col=1);fig.update_layout(height=250*len(metrics)+80,margin=dict(t=55,b=45),legend=dict(orientation='h',y=1.09));return fig
+
+
+def hm_page(st,p,rev):
+    st.header('Hydromorphologie · diagnostic longitudinal')
+    st.caption('V13 — Mobilité potentielle des sédiments, puissance hydraulique et diversité des conditions d’écoulement.')
+    state=st.session_state
+    if 'troncon11' not in state:state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True)
+    data=state.troncon11
+    try:sections=validate_troncon(data['sections'])
+    except (ValueError,KeyError,TypeError) as exc:st.error(str(exc));return
+    st.caption('Source : '+data.get('source','Non renseignée')+f' · Q = {p["Q"]:g} m³/s · {len(sections)} sections')
+    if st.button('Configurer les sections du tronçon',key='hm13open'):state.hr_page='Tronçon V11';st.rerun()
+    saved_gv=state.get('gvf12result');gv_ok=bool(saved_gv and saved_gv[0]==gvf_signature(data,p,saved_gv[1]))
+    mode=st.radio('Origine hydraulique',['Hauteurs normales locales','Lignes d’eau V12 calculées'],horizontal=True,key='hm13mode')
+    gv=mode=='Lignes d’eau V12 calculées'
+    if gv and not gv_ok:
+        st.info('Calculer d’abord les lignes d’eau pour le tronçon et le débit actuels.')
+        if st.button('Ouvrir Lignes d’eau',key='hm13gv'):state.hr_page='Lignes eau V12';st.rerun()
+        return
+    gvid=saved_gv[0] if gv else None
+    if gv:st.caption('Pente de frottement issue des lignes d’eau enregistrées ; condition aval : '+str(saved_gv[1]))
+    else:st.caption('Écoulement uniforme par section ; pente de frottement égale à la pente locale renseignée.')
+    with st.expander('Granulométrie par section et scénario',expanded=True):
+        st.caption('Valeurs de départ hypothétiques : D16 = D50/4, D84 = 2,5 × D50 (bornées). Remplacer par des mesures. Une ligne par section et scénario.')
+        gkey=hashlib.sha256(json.dumps([[i['section'] for i in sections],p['d50']],allow_nan=False).encode()).hexdigest()[:12]
+        initial=hm_grains(sections,p['d50'])
+        # A previous validated edit can be reused after navigation, but not for a different list of sections or D50.
+        previous=state.get('hm13grainsettings')
+        if previous and previous[0]==gkey:initial=previous[1]
+        grains=st.data_editor(initial,disabled=['Section','Scénario'],hide_index=True,num_rows='fixed',width='stretch',key='hm13grains'+gkey+str(rev),column_config={m:st.column_config.NumberColumn(m,min_value=.01,max_value=2000.,format='%.2f') for m in HM_GRAINS})
+    with st.expander('Hypothèses sédimentaires et plages hydrauliques',expanded=True):
+        c1,c2=st.columns(2);rho=c1.number_input('Masse volumique des grains (kg/m³)',1100.,5000.,2650.,step=50.,key='hm13rho');tc=c2.number_input('Seuil de Shields du module',.001,.5,float(p['tc']),step=.005,format='%.3f',key='hm13tc'+str(p['tc']))
+        c1,c2=st.columns(2);dmin=c1.number_input('Profondeur minimale (m)',0.,99.,.2,step=.1,key='hm13dmin');dmax=c2.number_input('Profondeur maximale (m)',.01,100.,1.5,step=.1,key='hm13dmax');vmin=c1.number_input('Vitesse minimale (m/s)',0.,99.,.2,step=.1,key='hm13vmin');vmax=c2.number_input('Vitesse maximale (m/s)',.01,100.,1.,step=.1,key='hm13vmax')
+        st.caption('Plages purement illustratives, à adapter à la question étudiée. La fraction est une aire de section hydraulique, pas une surface d’habitat sur le tronçon.')
+    settings=(rho,tc,dmin,dmax,vmin,vmax)
+    try:grains=hm_validate_grains(sections,grains);signature=hm_signature(data,p,grains,settings,gvid)
+    except ValueError as exc:st.warning(str(exc));return
+    if st.button('Calculer le diagnostic hydromorphologique',type='primary',key='hm13run'):
+        state.pop('hm13result',None)
+        try:
+            with st.spinner('Calcul des indicateurs par section et panneau…'):
+                result=hm_diagnostic(data,p,grains,settings,saved_gv[2][0] if gv else None);state.hm13result=(signature,grains,settings,gvid,result);state.hm13grainsettings=(gkey,grains)
+        except ValueError as exc:st.error(str(exc))
+    saved=hm_current(data,p,state)
+    if not saved or saved[0]!=signature:st.info('Lancer le calcul pour les paramètres actuels.');return
+    rows,panels=saved[4];paired=hm_paired(rows);ok=rows['État'].eq('OK');c1,c2,c3=st.columns(3);c1.metric('Sections-scénarios résolues',f'{ok.sum()}/{len(rows)}');c2.metric('Sections appariées',f'{paired.Comparables.sum()}/{len(paired)}');c3.metric('Débit commun',f'{p["Q"]:g} m³/s')
+    if not ok.all():st.warning('Calcul partiel : aucune interpolation à travers les sections non résolues.')
+    t1,t2,t3=st.tabs(['Sédiments et puissance','Diversité hydraulique','Données et exports'])
+    with t1:
+        st.plotly_chart(hm_figure(rows,['Contrainte mineure (Pa)','Shields D50 / seuil','Puissance spécifique (W/m²)']),width='stretch',key='hm13sed')
+        st.plotly_chart(hm_figure(rows,['Diamètre critique indicatif (mm)','Puissance totale (W/m)']),width='stretch',key='hm13power')
+        with st.expander('Comparer les trois diamètres granulométriques'):
+            st.plotly_chart(hm_figure(rows,['Shields D16 / seuil','Shields D50 / seuil','Shields D84 / seuil']),width='stretch',key='hm13fractions')
+        st.caption('Rapport supérieur ou égal à 1 : seuil choisi atteint pour le diamètre considéré, pas preuve de mobilité réelle. Le diamètre critique n’est pas une taille réellement transportée.')
+    with t2:
+        st.plotly_chart(hm_figure(rows,['Largeur / profondeur moyenne','CV vitesse panneaux','Surface dans les plages (%)']),width='stretch',key='hm13hab')
+        st.caption('CV pondéré par les aires des panneaux actifs. Un CV plus élevé traduit une plus grande dispersion des vitesses moyennes représentées, sans signification écologique automatique.')
+        name=st.selectbox('Section à examiner',[i['section'] for i in sections],key='hm13section');d=panels[panels['Section']==name] if len(panels) else panels
+        if len(d):
+            fig=go.Figure()
+            for label,color in COLORS.items():
+                dd=d[d['Scénario']==label]
+                for j,(_,r) in enumerate(dd.iterrows()):fig.add_scatter(x=[r['x début (m)'],r['x fin (m)']],y=[r['Vitesse moyenne (m/s)']]*2,mode='lines',line=dict(color=color,width=5),name=label,legendgroup=label,showlegend=j==0)
+            fig.update_layout(height=320,xaxis_title='Distance transversale (m)',yaxis_title='Vitesse moyenne du panneau (m/s)');st.plotly_chart(fig,width='stretch',key='hm13panels');st.caption('Les traits couvrent l’emprise géométrique des panneaux actifs, y compris les portions émergées ; ils ne sont pas un champ de vitesse transversal.')
+            st.dataframe(d.round(3),hide_index=True,width='stretch')
+        else:st.info('Aucun panneau résolu pour cette section.')
+    with t3:
+        st.dataframe(rows.round(4),hide_index=True,width='stretch');st.subheader('Écarts appariés (après − avant)');st.dataframe(paired.round(4),hide_index=True,width='stretch')
+        st.download_button('Exporter le diagnostic CSV',rows.to_csv(index=False,sep=';'),'hydromorphologie.csv','text/csv',key='hm13csv');st.download_button('Exporter les panneaux CSV',panels.to_csv(index=False,sep=';'),'panneaux.csv','text/csv',key='hm13panelscsv');st.download_button('Exporter le classeur Excel',hm_excel(rows,panels,grains,settings),'hydromorphologie.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',key='hm13xlsx')
+    st.warning(HM_LIMITS)
+    with st.expander('Méthodes et références'):
+        st.latex(r'S_f=(Q/K)^2,\quad \tau_m=\rho g R_m S_f,\quad D_c=\frac{\tau_m}{(\rho_s-\rho)g\theta_c}')
+        st.latex(r'\Omega=\rho gQS_f,\quad \omega=\Omega/T,\quad Q_i=QK_i/K')
+        st.write('La profondeur totale de chaque colonne est interpolée linéairement entre points ; on intègre uniquement les colonnes dans la plage de profondeur et les panneaux dont la vitesse moyenne appartient à la plage choisie. Les lignes sur les graphiques relient des résultats discrets, sans résolution intermédiaire.')
+        st.markdown('[USGS – indicateurs de stabilité des chenaux](https://pubs.usgs.gov/publication/sir20235145/full) · [USACE – contrainte et mobilité](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/latest/stable-channel-design-functions/stable-channel-design/tractive-force-method)')
+
+
+def v13_tests():
+    rows=[]
+    def check(n,v):rows.append({'Test':'V13 '+n,'Réussi':bool(v)})
+    sec=demo_troncon();data=dict(sections=sec,source='Fictif',reference='Commun',aligned=True);p=dict(nom='Test',Q=20.,d50=20.,tc=.045,avant=default_profile(),apres=default_profile(True));settings=(2650.,.045,0.,100.,0.,100.);gr=hm_grains(sec,20.);s=sec[0]['avant'];h=normal_stage(s,20.);m,parts=hm_section(s,h,20.,[5,20,50],settings);r=reach_result(s,20.,20.,.045)
+    check('contrainte uniforme identique',np.isclose(m['Contrainte mineure (Pa)'],r['Contrainte mineure (Pa)']));check('puissance uniforme identique',np.isclose(m['Puissance spécifique (W/m²)'],r['Puissance spécifique (W/m²)']));check('bilan débit des panneaux',np.isclose(sum(v['Débit (m³/s)'] for v in parts),20));check('bilan aire panneaux',np.isclose(sum(v['Section active (m²)'] for v in parts),m['Section active (m²)']));check('toutes plages actives',np.isclose(m['Surface dans les plages (%)'],100));check('Shields équivalent',np.isclose(m['Shields D50 / seuil'],r['Shields / seuil']));check('ordre mobilité granulométrique',m['Shields D16 / seuil']>m['Shields D50 / seuil']>m['Shields D84 / seuil']);check('diamètre critique',np.isclose(m['Diamètre critique indicatif (mm)']/20,m['Shields D50 / seuil']));m2,_=hm_section(s,h,20.,[5,20,50],(2650,.045,0,100,90,100));check('plage vitesse exclue',m2['Surface dans les plages (%)']==0)
+    tri=make_profile([-3,-1,0,1,3],[3,1,0,1,3],-1,1,.03,.06,.06,.001,'Test');check('intégrale de profondeur triangle',np.isclose(hm_depth_area(tri,1,range(4),.5,1),.75));check('intégrale triangle totale',np.isclose(hm_depth_area(tri,1,range(4),0,1),1.))
+    result=hm_diagnostic(data,p,gr,settings);check('diagnostic local complet',len(result[0])==10 and result[0]['État'].eq('OK').all());check('appariement',hm_paired(result[0]).Comparables.sum()==5);gvsettings=('cote',101.7,101.7,.1,.3);gv=gvf_compare(data,p,gvsettings);gvr=hm_diagnostic(data,p,gr,settings,gv[0]);check('diagnostic GVF complet',gvr[0]['État'].eq('OK').all());check('pente frottement GVF',np.allclose(gvr[0].set_index(['Section','Scénario'])['Pente de frottement (m/m)'].sort_index(),gv[0].set_index(['Section','Scénario'])['Pente de frottement (m/m)'].sort_index()));bad=gv[0].copy();bad.loc[0,'État']='Test échec';rr=hm_diagnostic(data,p,gr,settings,bad)[0];check('section échouée sans valeur',pd.isna(rr.loc[0,'Contrainte mineure (Pa)']) and hm_paired(rr).Comparables.sum()==4)
+    invalid=gr.copy();invalid.loc[0,'D16 (mm)']=100
+    try:hm_validate_grains(sec,invalid);valid=False
+    except ValueError:valid=True
+    check('granulométrie non ordonnée refusée',valid);sig=hm_signature(data,p,gr,settings);state={'hm13result':(sig,gr,settings,None,result)};check('résultat compatible',hm_current(data,p,state) is not None);check('débit modifié invalide',hm_current(data,dict(p,Q=21.),state) is None);check('export Excel',zipfile.is_zipfile(io.BytesIO(hm_excel(*result,gr,settings))))
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -2307,8 +2533,8 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V12.1</span></div>',unsafe_allow_html=True)
-    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V13.0</span></div>',unsafe_allow_html=True)
+    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydromorphologie V13','Hydromorphologie','landscape'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
     page=st.session_state.hr_page
@@ -2418,6 +2644,8 @@ def workspace():
             fig.update_layout(height=650);fig.update_xaxes(title_text='Débit (m³/s)');st.plotly_chart(fig,width='stretch')
     elif page=='Tronçon V11':
         troncon_page(st,p,rev)
+    elif page=='Hydromorphologie V13':
+        hm_page(st,p,rev)
     elif page=='Lignes eau V12':
         gvf_page(st,p,rev)
     elif page=='Hydrologie':
@@ -2533,7 +2761,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -2548,6 +2776,7 @@ def workspace():
             if not valid:st.caption('Aucun bilan hydrologique compatible : recalculer dans Hydrologie pour l’inclure.')
             if valid:st.caption('Dernier bilan compatible : '+saved[2]+f' · {saved[1].date.min():%d/%m/%Y} – {saved[1].date.max():%d/%m/%Y}')
             hyd=saved[1] if valid and include else None;source=saved[2] if valid and include else '';science=current_science(p,st.session_state)
+            if hm_current(st.session_state.get('troncon11'),p,st.session_state):st.caption('Le ZIP inclut également le dernier diagnostic hydromorphologique V13 calculé et compatible avec le tronçon. Les hypothèses propres au module figurent dans son classeur Excel ; elles ne sont pas incluses dans le JSON ni dans le PDF.')
             st.caption('Dernières analyses compatibles incluses : '+(', '.join({'cal':'calage','mc':'Monte-Carlo'}[k] for k in science) if science else 'aucun calage ou Monte-Carlo calculé pour ces paramètres.'))
             st.download_button('Rapport scientifique PDF',report_pdf(p,df,hyd,source,aligned,science),'rapport_scientifique.pdf','application/pdf',key='report9')
             if st.button('Préparer le ZIP complet',key='zip10'):
@@ -2555,6 +2784,7 @@ def workspace():
         except ValueError as e:st.warning(str(e))
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V13 :** diagnostic hydromorphologique longitudinal, granulométrie par section/scénario, puissance hydraulique, seuils de mobilité et plages profondeur/vitesse. '+HM_LIMITS)
         st.markdown('**V12.1 :** configuration directe du tronçon : génération de sections, édition du tableau longitudinal, coordonnées et paramètres de chaque profil avant/après, duplication et suppression. Une modification invalide les résultats et nécessite de reconfirmer les repères. Les pentes locales sont indépendantes des altitudes et des PK ; vérifier leur cohérence.')
         st.markdown('**V12 :** module distinct de lignes d’eau permanentes fluviales, pas standards avec condition aval. '+GVF_LIMITS+' [Référence USACE]('+GVF_REF+').')
         st.markdown('**V11 :** diagnostic de sections indépendantes à débit commun, PK croissant de l’amont vers l’aval. Pas de ligne d’eau non uniforme. Volumes par moyenne des aires aux extrémités si repères communs et emprises identiques avant/après. [Méthode FHWA](https://highways.fhwa.dot.gov/federal-lands/pddm/dpg/earthwork-design).')
@@ -2566,7 +2796,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests(),v122_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests(),v122_tests(),v13_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
