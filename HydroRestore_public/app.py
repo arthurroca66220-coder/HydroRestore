@@ -2,7 +2,7 @@ from hydrorestore_core import *
 
 NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Territoire V22','Carte du projet','map',True),('Cartographie V15','Réglages SIG avancés','map',False)]),
- ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Morphologie V25','Mouilles, radiers et bancs','landscape',True),('Vue 3D V24','Vue 3D avant / après','view_in_ar',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
+ ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Morphologie V25','Mouilles, radiers et bancs','landscape',True),('Annexes V26','Reconnexion des annexes','water',True),('Vue 3D V24','Vue 3D avant / après','view_in_ar',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
@@ -68,7 +68,7 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V25 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V26 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
     st.markdown(CSS21+CSS22+CSS23,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
@@ -112,6 +112,8 @@ def workspace():
         remap_page23(st,p,rev,go_to)
     elif page=='Morphologie V25':
         morph25_page(st,p,rev,go_to)
+    elif page=='Annexes V26':
+        annex26_page(st,p,rev,go_to)
     elif page=='Vue 3D V24':
         view24_page(st,p,rev,go_to)
     elif page=='Restauration V22':
@@ -315,7 +317,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','morph25journal','morph25undo','morph25preview','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','morph25journal','morph25undo','morph25preview','annex26saved','annex26result','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -363,6 +365,7 @@ def workspace():
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
         st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
         st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
+        st.markdown('**V26 :** diagnostic des seuils de connexion latérale, surverse libre potentielle et fréquence sur chronique, sans réseau hydraulique couplé.')
         st.markdown('**V25 :** interventions géométriques longitudinales, mouilles, radiers et bancs, avec volumes indicatifs et modification des profils projetés.')
         st.markdown('**V24 :** maillage 3D du corridor, profils et surfaces d’eau géométriques avant / après. Aucun MNT ni simulation 2D.')
         st.markdown('**V23 :** dessin des axes sur carte Leaflet, tracé restauré distinct, comparaison de chaînages et simulation exploratoire par axe. Le déplacement des profils est une hypothèse géométrique et non un levé du terrain.')
@@ -386,7 +389,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests25();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests26();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -729,7 +732,7 @@ def project_dashboard21(st,p,go_to):
 def guide20(st,go_to):
     en=st.session_state.get('fr20_language')=='English'
     st.header('Getting started' if en else 'Guide de démarrage')
-    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V25 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V26 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
     if en:
         st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
 
@@ -810,6 +813,7 @@ def landing22(st,p,go_to):
 def restore_page22(st,p,rev,go_to):
     st.header('03 · Restauration — sections du projet')
     st.button('Créer des mouilles, radiers et bancs',key='morph25fromrest',type='primary',on_click=go_to,args=('Morphologie V25',))
+    st.button('Étudier la reconnexion d’une annexe hydraulique',key='annex26fromrest',on_click=go_to,args=('Annexes V26',))
     c24=st.columns(2);c24[0].button('Ouvrir l’atelier de reméandrage sur la carte',type='primary',key='r23fromrest',on_click=go_to,args=('Reméandrage V23',));c24[1].button('Visualiser le projet en 3D',key='v24fromrest',on_click=go_to,args=('Vue 3D V24',))
     state=st.session_state;tr=state.get('troncon11')
     if not tr:
@@ -1140,7 +1144,78 @@ def morph25_page(st,p,rev,go_to):
         if st.button('Annuler la dernière intervention',key='m25undo'):
             morph25_undo(state);st.rerun()
     st.warning(LIMITS25)
+    st.button('Étudier la reconnexion des annexes',key='annex26frommorph',on_click=go_to,args=('Annexes V26',))
     c=st.columns(3);c[0].button('Voir la 3D du projet',key='m25goto3d',on_click=go_to,args=('Vue 3D V24',));c[1].button('Recalculer l’hydraulique',key='m25hyd',on_click=go_to,args=('Hydraulique V17',));c[2].button('Sauvegarder le projet',key='m25save',on_click=go_to,args=('Exports et sauvegarde',))
+
+
+def annex26_page(st,p,rev,go_to):
+    state=st.session_state;tr=state.get('troncon11');geo=state.get('gis15');design=design23_current(state)
+    st.header('Reconnexion des annexes hydrauliques')
+    st.caption('Définir les seuils de connexion d’une annexe latérale, puis comparer leur franchissement avant et après restauration.')
+    if not tr:
+        st.info('Définir un tronçon dans Territoire.');st.button('Ouvrir Territoire',key='a26terr',on_click=go_to,args=('Territoire V22',));return
+    if not tr.get('aligned') or not str(tr.get('reference','')).strip():
+        st.warning('Confirmer le référentiel vertical commun des profils et des seuils.');st.button('Vérifier le référentiel',key='a26align',on_click=go_to,args=('Tronçon V11',));return
+    if state.get('design23') and not design:
+        st.warning('Tracé restauré incompatible. Vérifier le reméandrage avant le calcul.');return
+    ss=validate_troncon(tr['sections']);names=[x['section'] for x in ss];gid=reach_geometry_id(tr);saved=state.get('annex26saved');r=saved[1] if saved and saved[0]==gid else {}
+    if saved and not r:st.warning('Le tronçon a changé : redéfinir les seuils sur la nouvelle géométrie.')
+    if 'fictif' in (str(tr.get('source','')).lower()) or (geo and geo.get('fictif')):st.warning('Projet de démonstration : les cotes proposées ne sont pas des données terrain.')
+    st.info('Les cotes de connexion sont à renseigner dans le référentiel du projet : '+str(tr['reference'])+'. Les valeurs initiales proposées sont indicatives.')
+    k=gid[:12];c=st.columns(2);name=c[0].text_input('Nom de l’annexe',r.get('name','Annexe latérale'),max_chars=100,key='a26name'+k);side=c[1].radio('Rive (en regardant vers l’aval)',['Gauche','Droite'],index=int(r.get('side')=='Droite'),horizontal=True,key='a26side'+k)
+    c=st.columns(2);inlet=c[0].selectbox('Section d’entrée',names,index=names.index(r['inlet']) if r else min(1,len(names)-1),key='a26in'+k);choices=['']+names[names.index(inlet)+1:];outlet=c[1].selectbox('Section de sortie facultative',choices,index=choices.index(r.get('outlet','')) if r.get('outlet','') in choices else 0,format_func=lambda x:x or 'Annexe à une seule connexion',key='a26out'+k+inlet)
+    st.markdown('**Seuils de connexion · cotes absolues (m)**')
+    a=next(x for x in ss if x['section']==inlet);b=next((x for x in ss if x['section']==outlet),None)
+    def bank(s):return float(np.interp(s.left if side=='Gauche' else s.right,s.x,s.z))
+    c=st.columns(2);z0=c[0].number_input('Cote d’entrée avant (m)',value=float((r['crest0'] if r.get('inlet')==inlet and r.get('side')==side else bank(a['avant']))),format='%.3f',key='a26z0'+k+inlet+side);z1=c[1].number_input('Cote d’entrée après (m)',value=float((r['crest1'] if r.get('inlet')==inlet and r.get('side')==side else bank(a['apres']))),format='%.3f',key='a26z1'+k+inlet+side)
+    e0=e1=0.
+    if b is not None:
+        c=st.columns(2);e0=c[0].number_input('Cote de sortie avant (m)',value=float((r['exit0'] if r.get('outlet')==outlet and r.get('side')==side else bank(b['avant']))),format='%.3f',key='a26e0'+k+outlet+side);e1=c[1].number_input('Cote de sortie après (m)',value=float((r['exit1'] if r.get('outlet')==outlet and r.get('side')==side else bank(b['apres']))),format='%.3f',key='a26e1'+k+outlet+side)
+    with st.expander('Paramètres indicatifs de surverse libre'):
+        c=st.columns(3);w0=c[0].number_input('Largeur entrée avant (m)',.01,500.,float(r.get('width0',2.)),key='a26w0'+k);w1=c[1].number_input('Largeur entrée après (m)',.01,500.,float(r.get('width1',3.)),key='a26w1'+k);coeff=c[2].number_input('Coefficient C (m^0,5/s)',.01,3.,float(r.get('coeff',1.5)),key='a26c'+k)
+        st.caption('Q potentiel = C × largeur × charge^1,5. Hypothèse de surverse libre : le débit réel dépend notamment de la cote dans l’annexe.')
+    try:record=annex26_config(tr,dict(name=name,side=side,inlet=inlet,outlet=outlet,crest0=z0,crest1=z1,exit0=e0,exit1=e1,width0=w0,width1=w1,coeff=coeff))
+    except (ValueError,TypeError) as e:st.error(str(e));return
+    fig=make_subplots(rows=1,cols=2,subplot_titles=('Avant restauration','Après restauration'))
+    for i,(w,z,col) in enumerate([('avant',z0,'#087BA5'),('apres',z1,'#648D3D')],1):
+        s=a[w];fig.add_trace(go.Scatter(x=s.x,y=s.z,mode='lines',line=dict(color=col),name='Profil '+w,showlegend=False),row=1,col=i);fig.add_hline(y=z,line_color='#c47d39',line_dash='dash',row=1,col=i);fig.update_xaxes(title_text='Distance transversale (m)',row=1,col=i);fig.update_yaxes(title_text='Cote (m)',matches='y' if i==2 else None,row=1,col=i)
+    fig.update_layout(height=320);chart21(st,fig,width='stretch',key='a26profiles');st.caption('Section d’entrée : la ligne orange est la cote prescrite du seuil, pas une modification du terrain.')
+    if geo is not None:
+        with st.expander('Localisation cartographique des connexions',expanded=True):
+            try:
+                from streamlit_folium import st_folium
+                st_folium(annex26_map(tr,geo,design,record),height=380,use_container_width=True,returned_objects=[],key='a26map'+hashlib.sha256(json.dumps(record,sort_keys=True).encode()).hexdigest()[:10]);st.caption('Les points sont les repères des sections associées, pas la localisation mesurée de l’ouvrage ou de l’annexe.');st.download_button('Exporter les repères (GeoJSON)',annex26_geojson(tr,geo,design,record),'annexe_reperes.geojson','application/geo+json',key='a26geojson',on_click='ignore')
+            except (ValueError,KeyError,TypeError,ImportError) as e:st.warning(str(e))
+    if st.button('Enregistrer les paramètres de l’annexe',key='a26save'):
+        state['annex26saved']=(gid,record);state.pop('zip20',None);st.success('Paramètres enregistrés dans le projet JSON.')
+    st.subheader('Simulation de plusieurs débits')
+    savedcfg=state.get('config17saved');cfg=savedcfg[1] if savedcfg and savedcfg[0]==gid else {}
+    st.caption(('Réglages V17 enregistrés : '+str(cfg.get('mode','normal'))) if cfg else 'Réglages standards V17 : condition aval normale, sans apports latéraux ni rugosités spécifiques.')
+    st.button('Modifier les réglages hydrauliques V17',key='a26advanced',on_click=go_to,args=('Hydraulique V17',))
+    st.caption('Chaînages propres à chaque axe restauré.' if design else 'Chaînage du tronçon commun aux deux scénarios.')
+    c=st.columns(3);lo=c[0].number_input('Débit amont minimal (m³/s)',min_value=.001,value=max(.001,float(p['Q'])/4),format='%.3f',key='a26lo'+k);hi=c[1].number_input('Débit amont maximal (m³/s)',min_value=.001,value=max(.002,float(p['Q'])*2),format='%.3f',key='a26hi'+k);n=c[2].number_input('Nombre de débits simulés',2,20,7,key='a26n'+k)
+    if hi<=lo:st.warning('Le débit maximal doit dépasser le débit minimal.');return
+    qs=np.linspace(lo,hi,n).tolist();raw=state.get('rawhyd10')
+    if raw:st.caption('Chronique du projet : '+str(raw[1])+' · '+str(raw[2])+' à '+str(raw[3])+'. Confirmer que ces débits correspondent à l’amont du tronçon.')
+    else:st.info('Aucune chronique hydrologique enregistrée. Importer une chronique dans Hydrologie pour estimer les fréquences de connexion.')
+    use_raw=st.checkbox('Utiliser la chronique du projet comme débit amont du tronçon',key='a26raw'+k,disabled=not raw)
+    if not use_raw:raw=None
+    sig=annex26_signature(tr,geo,design,record,qs,cfg,raw)
+    if st.button('Calculer le franchissement des seuils',key='a26run',type='primary'):
+        state.pop('annex26result',None);bar=st.progress(0.)
+        try:
+            cv=annex26_curve(tr,geo,design,record,qs,cfg,bar.progress);day,stats=annex26_daily(cv,record,raw[0],raw[2],raw[3]) if raw else (None,None);state['annex26result']=(sig,record,qs,cfg,bool(raw),cv,day,stats);state['annex26saved']=(gid,record);state.pop('zip20',None)
+        except (ValueError,TypeError,KeyError,RuntimeError) as e:st.error(str(e))
+        finally:bar.empty()
+    result=state.get('annex26result')
+    if result and result[0]==sig:
+        cv,day,stats=result[5:];nvalid=int(cv['Charge entrée (m)'].notna().sum());st.metric('États hydrauliques exploitables',f'{nvalid}/{len(cv)}');chart21(st,annex26_fig(cv,record),width='stretch',key='a26curves');st.dataframe(cv,hide_index=True,width='stretch')
+        if stats is not None:
+            st.subheader('Fréquences sur la chronique journalière');st.dataframe(stats,hide_index=True,width='stretch');st.caption('Les jours hors plage simulée ou sans interpolation fiable sont exclus. Les séquences consécutives ne démontrent pas la durée réelle de connexion.');st.download_button('Chronique analysée (CSV)',day.to_csv(index=False),'annexe_chronique.csv','text/csv',key='a26daily',on_click='ignore')
+        st.download_button('Exporter les résultats (Excel)',annex26_export(record,cv,day,stats,{'Référentiel':str(tr['reference']),'Hydraulique':json.dumps(cfg,ensure_ascii=False),'Chronique':str(raw[1]) if raw else 'Aucune'}),'annexe_diagnostic.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',key='a26excel',on_click='ignore')
+    elif result:st.info('Paramètres modifiés : relancer le calcul.')
+    st.warning(LIMITS26)
+    st.button('Retour à la restauration',key='a26return',on_click=go_to,args=('Restauration V22',))
 
 
 if __name__=='__main__':

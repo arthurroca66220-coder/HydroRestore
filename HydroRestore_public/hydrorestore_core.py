@@ -1,4 +1,4 @@
-"""FluvioRestore V25 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V26 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '25.0'
+VERSION = '26.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -905,6 +905,8 @@ def workspace_bytes(p,state):
     if design:archive['trace23']=design
     journal=state.get('morph25journal')
     if tr and journal and journal[0]==reach_geometry_id(tr):archive['morphologie25']=journal[1]
+    annex=state.get('annex26saved')
+    if tr and annex and annex[0]==reach_geometry_id(tr):archive['annexe26']=annex26_config(tr,annex[1])
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -954,6 +956,9 @@ def read_workspace(raw):
             if not np.isfinite([a,b]).all() or min(a,b)<0 or not 1<=n<=30:raise ValueError('Volumes ou sections du journal invalides.')
             clean.append(dict(cfg,axe=str(row['axe'])[:100],sections=n,deblai_m3=a,remblai_m3=b))
         state['morph25journal']=(reach_geometry_id(state['troncon11']),clean)
+    if 'annexe26' in data:
+        if 'troncon11' not in state:raise ValueError('Annexe V26 sans tronçon.')
+        tr=state['troncon11'];state['annex26saved']=(reach_geometry_id(tr),annex26_config(tr,data['annexe26']))
     return p,state
 
 
@@ -1695,7 +1700,16 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         if val:z.writestr('validation_v19/comparaison.xlsx',validation_excel19(val));z.writestr('validation_v19/appariements.csv',val[3][0].to_csv(index=False,sep=';'));z.writestr('validation_v19/statistiques.csv',val[3][1].to_csv(index=False,sep=';'))
         if state.get('benchmark19') is not None:
             b,d=state['benchmark19'];z.writestr('validation_v19/cas_reference.csv',b.to_csv(index=False,sep=';'));z.writestr('validation_v19/profils_reference.csv',d.to_csv(index=False,sep=';'))
-        z.writestr('LIRE.txt','FluvioRestore V20 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        an=annex26_current(state)
+        if an:
+            _,record,qs,cfg,uses_raw,cv,day,stats=an
+            meta={'Hydraulique':json.dumps(cfg,ensure_ascii=False),'Référentiel':str(tr['reference']),'Chronique':str(state['rawhyd10'][1]) if uses_raw else 'Aucune'}
+            z.writestr('annexes_v26/diagnostic.xlsx',annex26_export(record,cv,day,stats,meta));z.writestr('annexes_v26/debits_simules.csv',cv.to_csv(index=False));z.writestr('annexes_v26/LIRE.txt',LIMITS26)
+            if day is not None:z.writestr('annexes_v26/chronique.csv',day.to_csv(index=False));z.writestr('annexes_v26/frequences.csv',stats.to_csv(index=False))
+            if state.get('gis15') is not None:
+                try:z.writestr('annexes_v26/reperes.geojson',annex26_geojson(tr,state['gis15'],design23_current(state),record))
+                except (ValueError,TypeError,KeyError):pass
+        z.writestr('LIRE.txt','FluvioRestore V26 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -3612,7 +3626,7 @@ def export_key20(p,state,hyd=None,source='',aligned=False):
     import pickle
     # Hash only project and results affecting the export, not unrelated widgets.
     # No pickle is read from users or external sources.
-    relevant=('calreport10','mcreport10','tr11result','gvf12result','hm13result','result17','result18','result19','benchmark19','gis15stations')
+    relevant=('calreport10','mcreport10','tr11result','gvf12result','hm13result','result17','result18','result19','benchmark19','gis15stations','annex26result')
     h=hashlib.sha256(workspace_bytes(p,state))
     h.update(pickle.dumps((source,bool(aligned),hyd,tuple(state.get(k) for k in relevant)),protocol=4))
     return h.hexdigest()
@@ -4178,3 +4192,169 @@ def v25_tests():
 
 
 def all_tests25():return pd.concat([all_tests24(),v25_tests()],ignore_index=True)
+
+# --- V26 : reconnexion latérale, diagnostic de seuils non couplé ---
+LIMITS26=('Diagnostic de franchissement altimétrique des seuils de connexion à des annexes. '
+          'Les seuils sont des cotes prescrites, pas un terrassement calculé. La présence d’eau au-dessus '
+          'des deux seuils indique seulement une possibilité de connexion aux deux extrémités, pas un écoulement traversant. '
+          'Le débit de surverse libre C L H^1.5 est un potentiel non couplé, non soustrait au débit du chenal ; '
+          'il ne tient compte ni de la cote dans l’annexe, ni des pertes, ni de la submersion. '
+          'Les fréquences sont estimées par interpolation linéaire entre débits simulés adjacents valides, '
+          'sans extrapolation ; elles portent sur les jours communs exploitables et non sur la durée réelle de submersion. '
+          'Pas de simulation de réseau, de stockage, de zone inondée, ni de continuité biologique démontrée.')
+
+
+def annex26_config(tr,record):
+    if not isinstance(record,dict):raise ValueError('Annexe : paramètres invalides.')
+    sections=validate_troncon(tr['sections']); names=[s['section'] for s in sections]
+    name=str(record.get('name','')).strip(); inlet=str(record.get('inlet','')); outlet=str(record.get('outlet',''))
+    if not name or len(name)>100 or inlet not in names or (outlet and (outlet not in names or names.index(outlet)<=names.index(inlet))):raise ValueError('Nom requis et section de sortie obligatoirement en aval de l’entrée.')
+    if record.get('side') not in ('Gauche','Droite'):raise ValueError('Rive invalide.')
+    out=dict(name=name,inlet=inlet,outlet=outlet,side=record['side'])
+    for key in ('crest0','crest1','width0','width1','coeff','exit0','exit1'):
+        val=float(record.get(key,0.))
+        if not np.isfinite(val) or abs(val)>1e5:raise ValueError('Cote ou paramètre non fini / hors limites.')
+        out[key]=val
+    if not .01<=out['width0']<=500 or not .01<=out['width1']<=500 or not .01<=out['coeff']<=3:raise ValueError('Largeur 0–500 m ; coefficient de surverse 0–3 m^0,5/s (SI).')
+    return out
+
+
+def annex26_settings(tr,geo,design,cfg):
+    if not tr.get('aligned') or not str(tr.get('reference','')).strip():raise ValueError('Confirmer le référentiel vertical commun des profils et des seuils.')
+    ss=validate_troncon(tr['sections']);cfg=config17(ss,cfg or {})
+    if design is not None:
+        _,_,m=geometry24_inputs(tr,geo,design);return m['before'],m['after'],cfg
+    return ss,ss,cfg
+
+
+def annex26_row(h,record,which):
+    i=0 if which=='Avant' else 1
+    a=h.loc[h.Section==record['inlet']];b=h.loc[h.Section==record['outlet']] if record['outlet'] else None
+    if len(a)!=1 or a.iloc[0]['État']!='OK' or (b is not None and (len(b)!=1 or b.iloc[0]['État']!='OK')):return (np.nan,)*7
+    za=float(a.iloc[0]['Cote eau (m)']);zb=float(b.iloc[0]['Cote eau (m)']) if b is not None else np.nan
+    ha=za-record['crest'+str(i)];hb=zb-record['exit'+str(i)] if b is not None else np.nan
+    # Free overflow potential only. Never use as a routed flow.
+    return za,zb,ha,hb,float(ha>0),float(ha>0 and hb>0) if b is not None else np.nan,record['coeff']*record['width'+str(i)]*max(ha,0.)**1.5
+
+
+def annex26_curve(tr,geo,design,record,qs,cfg=None,progress=None):
+    record=annex26_config(tr,record);before,after,cfg=annex26_settings(tr,geo,design,cfg)
+    qs=np.asarray(qs,dtype=float)
+    if qs.ndim!=1 or not 2<=len(qs)<=20 or not np.isfinite(qs).all() or np.any(qs<=0) or np.any(np.diff(qs)<=0):raise ValueError('2 à 20 débits amont positifs, strictement croissants.')
+    rows=[]
+    for i,q in enumerate(qs):
+        for label,ss,w in [('Avant',before,'avant'),('Après',after,'apres')]:
+            h=profile17(ss,w,float(q),cfg);r=annex26_row(h,record,label)
+            rows.append(dict(zip(['Q amont (m³/s)','Scénario','Cote entrée (m)','Cote sortie (m)','Charge entrée (m)','Charge sortie (m)','Entrée franchie','Deux seuils franchis','Surverse libre potentielle (m³/s)'],[float(q),label,*r])))
+        if progress:progress((i+1)/len(qs))
+    return pd.DataFrame(rows)
+
+
+def annex26_interp(q,x,y):
+    # Exact nodes accepted; only interpolate between consecutive valid samples.
+    x=np.asarray(x,float);y=np.asarray(y,float);q=np.asarray(q,float);out=np.full(q.shape,np.nan)
+    for j in range(len(x)):
+        if np.isfinite(y[j]):out[q==x[j]]=y[j]
+        if j and np.isfinite(y[j-1:j+1]).all():
+            mask=(q>x[j-1])&(q<x[j]);out[mask]=y[j-1]+(q[mask]-x[j-1])*(y[j]-y[j-1])/(x[j]-x[j-1])
+    return out
+
+
+def annex26_daily(curve,record,d,start,end):
+    d=clean_daily(d);start,end=study_bounds(d,start,end);d=d[d.date.between(start,end)].copy();d=d.reset_index(drop=True)
+    cols=[]
+    for w in ('Avant','Après'):
+        s=curve[curve['Scénario']==w].sort_values('Q amont (m³/s)');x=s['Q amont (m³/s)'];a=annex26_interp(d.Q,x,s['Charge entrée (m)']);valid=np.isfinite(a);wet=a>0
+        if record['outlet']:
+            b=annex26_interp(d.Q,x,s['Charge sortie (m)']);valid&=np.isfinite(b);wet&=b>0
+        col=w+' connecté';d[col]=np.where(valid,wet.astype(float),np.nan);cols.append(col)
+    common=d[cols].notna().all(axis=1);d['Commun']=common
+    n=int(common.sum());expected=(end-start).days+1;rows=[]
+    for w,col in zip(('Avant','Après'),cols):
+        days=d.loc[common & (d[col]==1),'date'];episodes=int((days.diff().dt.days.fillna(2)!=1).sum());count=len(days)
+        rows.append({'Scénario':w,'Jours attendus':expected,'Jours observés':len(d),'Jours modélisés communs':n,'Couverture commune / période (%)':100*n/expected,'Jours seuil(s) franchi(s)':count if n else np.nan,'Fréquence sur jours communs (%)':100*count/n if n else np.nan,'Séquences de jours observés consécutifs':episodes if n else np.nan})
+    return d,pd.DataFrame(rows)
+
+
+def annex26_signature(tr,geo,design,record,qs,cfg,raw=None):
+    hyd=None
+    if raw is not None:
+        d,source,start,end=raw;hyd=[str(source),str(start),str(end),hashlib.sha256(d[['date','Q']].to_csv(index=False).encode()).hexdigest()]
+    return hashlib.sha256(json.dumps([reach_geometry_id(tr),tr.get('aligned'),tr.get('reference'),geo,design,record,list(map(float,qs)),cfg,hyd],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def annex26_fig(curve,record):
+    fig=make_subplots(rows=2,cols=1,shared_xaxes=True,subplot_titles=('Charge au-dessus du seuil d’entrée','Potentiel de surverse libre à l’entrée (non couplé)'))
+    for label,color in [('Avant','#087BA5'),('Après','#648D3D')]:
+        s=curve[curve['Scénario']==label];x=s['Q amont (m³/s)']
+        fig.add_trace(go.Scatter(x=x,y=s['Charge entrée (m)'],name=label+' · entrée',mode='lines+markers',line=dict(color=color),connectgaps=False),row=1,col=1)
+        if record['outlet']:fig.add_trace(go.Scatter(x=x,y=s['Charge sortie (m)'],name=label+' · sortie',mode='lines+markers',line=dict(color=color,dash='dash'),connectgaps=False),row=1,col=1)
+        fig.add_trace(go.Scatter(x=x,y=s['Surverse libre potentielle (m³/s)'],name=label+' · surverse',mode='lines+markers',line=dict(color=color),connectgaps=False),row=2,col=1)
+    fig.add_hline(y=0,line_dash='dot',row=1,col=1);fig.update_yaxes(title_text='Charge (m)',row=1,col=1);fig.update_yaxes(title_text='Potentiel (m³/s)',row=2,col=1);fig.update_xaxes(title_text='Débit amont (m³/s)',row=2,col=1);fig.update_layout(height=600,template='plotly_white');return fig
+
+
+def annex26_geojson(tr,geo,design,record):
+    if geo is None:raise ValueError('Axe SIG non défini.')
+    geo=gis_validate(geo,tr['sections']);record=annex26_config(tr,record);features=[]
+    for label,axis,positions,i in [('Avant',geo['axis'],geo['positions'],0),('Après',design['axis'] if design else geo['axis'],gis_initial_positions(design['axis'],design23_metrics(geo,design,tr['sections'])['after']) if design else geo['positions'],1)]:
+        for role,section,crest in [('entrée',record['inlet'],record['crest'+str(i)]),('sortie',record['outlet'],record['exit'+str(i)])]:
+            if not section:continue
+            p=next(x for x in positions if x['section']==section)
+            features.append(dict(type='Feature',geometry=dict(type='Point',coordinates=[p['lon'],p['lat']]),properties=dict(annexe=record['name'],scenario=label,role=role,section=section,cote_seuil_m=crest,rive=record['side'],position='Repère de section, pas emplacement réel du seuil')))
+    return json.dumps(dict(type='FeatureCollection',features=features),ensure_ascii=False,allow_nan=False).encode()
+
+
+def annex26_map(tr,geo,design,record):
+    import folium
+    m=map23_leaflet(geo['axis'],design['axis'] if design else None,draw=False)
+    for f in json.loads(annex26_geojson(tr,geo,design,record))['features']:
+        p=f['properties'];color='#087BA5' if p['scenario']=='Avant' else '#648D3D'
+        folium.CircleMarker(location=f['geometry']['coordinates'][::-1],radius=8 if p['scenario']=='Avant' else 5,color=color,fill=True,fill_opacity=.7,tooltip=f"{p['scenario']} — {p['role']} — {p['section']} — seuil {p['cote_seuil_m']:.2f} m").add_to(m)
+    return m
+
+
+def annex26_export(record,curve,daily,summary,meta=None):
+    buf=io.BytesIO()
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        pd.DataFrame([record]).to_excel(w,sheet_name='Paramètres',index=False);curve.to_excel(w,sheet_name='Débits simulés',index=False)
+        if daily is not None:daily.to_excel(w,sheet_name='Chronique',index=False);summary.to_excel(w,sheet_name='Fréquences',index=False)
+        pd.DataFrame([{'Hypothèses':LIMITS26,**(meta or {})}]).to_excel(w,sheet_name='Hypothèses',index=False)
+    return buf.getvalue()
+
+
+def v26_tests():
+    checks=[]
+    def ck(n,v):checks.append({'Test':'V26 : '+n,'Réussi':bool(v)})
+    p,s=territory22_example();tr=s['troncon11'];geo=s['gis15'];r=annex26_config(tr,dict(name='Annexe fictive',side='Gauche',inlet='P02',outlet='P04',crest0=102.,crest1=100.8,exit0=102.,exit1=100.8,width0=2.,width1=3.,coeff=1.5));qs=[10.,20.,30.];cfg={}
+    cv=annex26_curve(tr,geo,None,r,qs,cfg);ck('six états',len(cv)==6);ck('seuil abaissé franchi à Q20',cv.iloc[3]['Deux seuils franchis']==1 and cv.iloc[2]['Deux seuils franchis']==0);ck('surverse non négative',cv['Surverse libre potentielle (m³/s)'].dropna().ge(0).all());ck('surverse nulle sous seuil',cv.iloc[2]['Surverse libre potentielle (m³/s)']==0)
+    ck('interpolation sans extrapolation ni pontage',np.allclose(annex26_interp([0,1,1.5,2,2.5,3,4],[1,2,3],[2,np.nan,4]),[np.nan,2,np.nan,np.nan,np.nan,4,np.nan],equal_nan=True));ck('interpolation valide',annex26_interp([15],[10,20],[0,2])[0]==1)
+    d=pd.DataFrame({'date':pd.date_range('2026-01-01',periods=4),'Q':[20,20,20,100]});day,stats=annex26_daily(cv,r,d,'2026-01-01','2026-01-05');ck('couverture partielle',stats.iloc[0]['Jours modélisés communs']==3 and stats.iloc[0]['Jours attendus']==5);ck('comparaison jours communs',stats.iloc[0]['Fréquence sur jours communs (%)']==0 and stats.iloc[1]['Fréquence sur jours communs (%)']==100);ck('épisode continu',stats.iloc[1]['Séquences de jours observés consécutifs']==1)
+    for name,bad in [('sortie amont',dict(r,outlet='P01')),('largeur négative',dict(r,width0=-1)),('seuil non fini',dict(r,crest1=np.nan))]:
+        try:annex26_config(tr,bad);ck(name,False)
+        except ValueError:ck(name,True)
+    try:annex26_curve(dict(tr,aligned=False),geo,None,r,qs);ck('repère obligatoire',False)
+    except ValueError:ck('repère obligatoire',True)
+    ck('géoréférencement des connexions',len(json.loads(annex26_geojson(tr,geo,None,r))['features'])==4);ck('Excel généré',annex26_export(r,cv,day,stats)[:2]==b'PK');s['annex26saved']=(reach_geometry_id(tr),r);ck('sauvegarde JSON',read_workspace(workspace_bytes(p,s))[1]['annex26saved'][1]==r);ck('signature modifiée',annex26_signature(tr,geo,None,r,qs,cfg)!=annex26_signature(tr,geo,None,dict(r,crest1=101),qs,cfg))
+    r1=dict(r,outlet='');cv1=annex26_curve(tr,geo,None,r1,[10,20],{});ck('annexe à entrée unique',cv1['Deux seuils franchis'].isna().all() and cv1['Entrée franchie'].notna().all())
+    ds=dict(base=geo['axis'],axis=design23_generate(geo['axis'],20,2),name='Essai');cd=annex26_curve(tr,geo,ds,r,[10,20],{});ck('calcul avec reméandrage',len(cd)==4 and cd['Charge entrée (m)'].notna().all())
+    s['annex26result']=(annex26_signature(tr,geo,None,r,qs,cfg),r,qs,cfg,False,cv,None,None);s.pop('config17saved',None);ck('résultat compatible',annex26_current(s) is not None);s['annex26saved']=(reach_geometry_id(tr),dict(r,crest1=101));ck('résultat périmé exclu',annex26_current(s) is None)
+    return pd.DataFrame(checks)
+
+
+def all_tests26():return pd.concat([all_tests25(),v26_tests()],ignore_index=True)
+
+
+def annex26_current(state):
+    tr=state.get('troncon11');result=state.get('annex26result');saved=state.get('annex26saved')
+    if not tr or not result or not saved:return None
+    try:
+        sig,record,qs,cfg,uses_raw,*_=result;gid=reach_geometry_id(tr)
+        if saved[0]!=gid or saved[1]!=record:return None
+        config=state.get('config17saved');current=config[1] if config and config[0]==gid else {}
+        if current!=cfg:return None
+        raw=state.get('rawhyd10') if uses_raw else None
+        if uses_raw and raw is None:return None
+        if state.get('design23') and design23_current(state) is None:return None
+        expected=annex26_signature(tr,state.get('gis15'),design23_current(state),record,qs,cfg,raw)
+        return result if expected==sig else None
+    except (ValueError,TypeError,KeyError):return None
