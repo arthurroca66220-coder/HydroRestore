@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '30.0'
+VERSION = '30.1'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -5154,3 +5154,75 @@ def migrate30(raw):
     tr=troncon_unpack(d['troncon11']);p=d['project']
     if not tr['aligned']:raise ValueError('Confirmer le référentiel commun dans la version précédente avant la conversion.')
     return check30(dict(name=p['nom'],source=(tr['source'] or 'Import ancien tronçon')[:200],reference=tr['reference'],quality='importé',sections=tr['sections'],hydraulic=dict(Q=p['Q'],mode='normal',d50=p['d50'],tc=p['tc']),journal=['Import explicite des profils avant/après d’un ancien projet.']))
+
+# V30.1 : un atelier guidé branché sur le véritable tronçon des outils V29.
+def guided301_start(project):
+    p=check30(project);s=p['sections'][0];cfg=p['hydraulic']
+    local=dict(nom=p['name'],Q=cfg['Q'],d50=cfg['d50'],tc=cfg['tc'],avant=s['avant'],apres=s['apres'])
+    tr=dict(sections=p['sections'],source=p['source'],reference=p['reference'],aligned=True)
+    return local,{'troncon11':tr,'config17saved':(reach_geometry_id(tr),config17(tr['sections'],dict(mode=cfg['mode'],stage=cfg['stage'])))}
+
+
+def guided301_read(raw):
+    if len(raw)>12_000_000:raise ValueError('Fichier trop volumineux (12 Mo maximum).')
+    obj=json.loads(raw)
+    if isinstance(obj,dict) and obj.get('schema')==30:return guided301_start(read30(raw))
+    return read_workspace(raw)
+
+
+def guided301_view(p,tr):
+    if not tr or not tr.get('aligned') or not str(tr.get('reference','')).strip():raise ValueError('Confirmer le référentiel commun dans les données du tronçon.')
+    return check30(dict(name=p['nom'],source=tr.get('source') or 'Origine non renseignée',reference=tr['reference'],quality='importé',sections=tr['sections'],hydraulic=dict(Q=p['Q'],d50=p['d50'],tc=p['tc']),journal=[]))
+
+
+def guided301_replace(state,sections):
+    """Interventions après uniquement : mêmes PK et état initial ; pas de perte de réseau ou SIG."""
+    tr=state['troncon11'];new=validate_troncon(sections);old=validate_troncon(tr['sections'])
+    if [(s['section'],s['pk_m'],s['avant']) for s in new]!=[(s['section'],s['pk_m'],s['avant']) for s in old]:raise ValueError('L’atelier guidé ne modifie que l’état restauré.')
+    if new==old:return False
+    updated=dict(tr,sections=new);gid=reach_geometry_id(tr);newid=reach_geometry_id(updated)
+    # Conserver les réglages uniquement lorsqu'ils sont réellement compatibles. Les zones de rugosité
+    # personnalisées peuvent changer de sens si les limites transversales ont bougé : demander révision.
+    snapshot={k:state.get(k) for k in ('troncon11','config17saved','morph25journal')}
+    state['guided301undo']=(newid,snapshot)
+    state['troncon11']=updated;state['rev6']=int(state.get('rev6',0))+1
+    saved=state.get('config17saved')
+    if saved and saved[0]==gid and not saved[1].get('zones'):
+        state['config17saved']=(newid,config17(new,saved[1]))
+    state.pop('morph25journal',None);state.pop('morph25undo',None);morph25_invalidate(state)
+    return True
+
+
+def guided301_undo(state):
+    entry=state.get('guided301undo');tr=state.get('troncon11')
+    if not entry or not tr or entry[0]!=reach_geometry_id(tr):raise ValueError('Cette annulation n’est plus disponible après une autre modification.')
+    for k,v in entry[1].items():
+        if v is None:state.pop(k,None)
+        else:state[k]=v
+    state.pop('guided301undo',None);state['rev6']=int(state.get('rev6',0))+1;morph25_invalidate(state)
+
+
+def guided301_run(state,q,mode=None,stage=None):
+    tr=state.get('troncon11');gid=reach_geometry_id(tr);old=state.get('config17saved')
+    if old and old[0]!=gid:raise ValueError('Réglages hydrauliques à vérifier dans Hydraulique avancée.')
+    cfg=config17(tr['sections'],old[1] if old else {})
+    if mode is not None:cfg=config17(tr['sections'],dict(cfg,mode=mode,stage=float(stage)))
+    saved=state.get('config28saved');record=config28(dict(saved[1],q=q) if saved and saved[0]==gid else {'q':q})
+    # Calcul sur copie : une erreur ne remplace ni les résultats, ni les réglages validés.
+    work=dict(state);work['config17saved']=(gid,cfg);sig=signature28(work,record);result=run28(work,record)
+    state['config17saved']=(gid,cfg);state['config28saved']=(gid,record);state['result28']=(sig,record,result)
+    state['project6']['Q']=float(q);state.pop('report20',None);state.pop('zip20',None)
+    return result
+
+
+def guided301_tests():
+    tests=[]
+    def ck(name,v):tests.append({'Test':'V30.1 : '+name,'Réussi':bool(v)})
+    p,s=guided301_start(example30());s['project6']=p;s['rev6']=0;tr=s['troncon11']
+    ck('état initial neutre',all(i['avant']==i['apres'] for i in tr['sections']))
+    result=guided301_run(s,5);ck('calcul direct complet',result[2]['État'].eq('OK').all());ck('résultat partagé avec évaluation avancée',current28(s) is not None)
+    q=intervention30(guided301_view(p,tr),'Élargir le lit',20,0,400);guided301_replace(s,q['sections']);ck('tronçon commun modifié',s['troncon11']['sections']==q['sections']);ck('résultat précédent invalidé',current28(s) is None);ck('repère conservé',s['troncon11']['aligned'])
+    r=guided301_run(s,5);ck('nouvelle géométrie effectivement simulée',r[2]['État'].eq('OK').all() and r[0].loc[r[0].ID=='velocity','Écart'].iloc[0]<0)
+    p2,s2=guided301_read(workspace_bytes(p,s));ck('JSON complet relu',s2['troncon11']==s['troncon11']);ck('condition aval conservée',s2['config17saved']==s['config17saved']);guided301_undo(s);ck('annulation réelle',s['troncon11']==tr)
+    p3,s3=guided301_read(bytes30(example30()));ck('lecture de V30',len(s3['troncon11']['sections'])==5)
+    return pd.DataFrame(tests)
