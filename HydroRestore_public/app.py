@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '13.0'
+VERSION = '14.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -880,6 +880,8 @@ def workspace_bytes(p,state):
     if ed and ed.get('signature')==(p['avant'],p['apres']):
         archive['atelier']={'base':asdict(ed['base']),'draft':asdict(ed['draft']),'steps':[[asdict(pr),str(label)] for pr,label in ed['steps']]}
     if state.get('troncon11') is not None: archive['troncon11']=troncon_pack(state['troncon11'])
+    cfg=pack14_settings(state)
+    if cfg:archive['reglages14']=cfg
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -901,6 +903,7 @@ def read_workspace(raw):
         if len(steps)>30:raise ValueError('30 interventions maximum.')
         state['editor7']={'signature':(p['avant'],p['apres']),'base':profile_from_dict(ed['base']),'draft':profile_from_dict(ed['draft']),'steps':[(profile_from_dict(pr),str(label)[:500]) for pr,label in steps],'serial':0}
     if 'troncon11' in data:state['troncon11']=troncon_unpack(data['troncon11'])
+    unpack14_settings(data.get('reglages14'),state)
     return p,state
 
 
@@ -963,7 +966,7 @@ def png_profile(a,b):
     ax.set(xlabel='Distance transversale (m)',ylabel='Cote (m)',title='HydroRestore — comparaison des profils'); ax.legend(); ax.grid(alpha=.2); f.tight_layout(); buf=io.BytesIO(); f.savefig(buf,format='png',dpi=180); return buf.getvalue()
 
 
-def report_pdf(p,df,hyd=None,source="",aligned=False,science=None):
+def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_pdf import PdfPages
     import textwrap
@@ -986,6 +989,7 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None):
         pdf.savefig(f)
         if hyd is not None or aligned: report_extra_pages(pdf,p,hyd,source,aligned)
         if science: report_science10(pdf,science)
+        if state is not None:report_long14(pdf,p,state)
     return buf.getvalue()
 
 
@@ -1579,7 +1583,7 @@ def report_science10(pdf,science):
 def export_zip10(p,state,df,hyd=None,source='',aligned=False):
     science=current_science(p,state);buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr('projet.json',workspace_bytes(p,state));z.writestr('diagnostic.csv',df.to_csv(sep=';'));z.writestr('diagnostic.xlsx',excel_export(p,df));z.writestr('profils.png',png_profile(p['avant'],p['apres']));z.writestr('rapport.pdf',report_pdf(p,df,hyd,source,aligned,science))
+        z.writestr('projet.json',workspace_bytes(p,state));z.writestr('diagnostic.csv',df.to_csv(sep=';'));z.writestr('diagnostic.xlsx',excel_export(p,df));z.writestr('profils.png',png_profile(p['avant'],p['apres']));z.writestr('rapport.pdf',report_pdf(p,df,hyd,source,aligned,science,state));z.writestr('controle_qualite.csv',quality14(p,state).to_csv(index=False,sep=';'))
         if hyd is not None:z.writestr('hydrologie/chronique.csv',hyd.to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_annuel.csv',period_stats(hyd).to_csv(index=False,sep=';'));z.writestr('hydrologie/bilan_mensuel.csv',period_stats(hyd,True).to_csv(index=False,sep=';'));z.writestr('hydrologie/episodes.csv',episodes(hyd).to_csv(index=False,sep=';'))
         if 'mc' in science:z.writestr('incertitudes/tirages.csv',science['mc'][1].to_csv(index=False,sep=';'));z.writestr('incertitudes/quantiles.csv',mc_summary(science['mc'][1]).to_csv(index=False,sep=';'))
         if 'cal' in science:z.writestr('calage/erreurs.csv',science['cal'][3].to_csv(index=False,sep=';'));z.writestr('calage/predictions.csv',science['cal'][4].to_csv(index=False,sep=';'))
@@ -1592,7 +1596,7 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         hm=hm_current(tr,p,state)
         if hm:
             hr,hp=hm[4];z.writestr('hydromorphologie/sections.csv',hr.to_csv(index=False,sep=';'));z.writestr('hydromorphologie/panneaux.csv',hp.to_csv(index=False,sep=';'));z.writestr('hydromorphologie/diagnostic.xlsx',hm_excel(hr,hp,hm[1],hm[2]))
-        z.writestr('LIRE.txt','HydroRestore V13 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        z.writestr('LIRE.txt','HydroRestore V14 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -2186,18 +2190,22 @@ def gvf_page(st,p,rev):
     c=st.columns(3);c[0].metric('Sections',len(sections));c[1].metric('Longueur',f'{sections[-1]["pk_m"]-sections[0]["pk_m"]:g} m');c[2].metric('Débit',f'{p["Q"]:g} m³/s')
     downstream=sections[-1];a,b=downstream['avant'],downstream['apres'];lo=max(min(a.z),min(b.z));hi=min(a.z[0],a.z[-1],b.z[0],b.z[-1]);suggest=(lo+hi)/2
     if data['source']=='Tronçon fictif de démonstration' and lo<101.7<hi and abs(p['Q']-20.)<1e-8:suggest=101.7
-    mode_label=st.radio('Condition à la limite aval',['Cote d’eau commune imposée','Cotes aval distinctes','Hauteur normale aval (par scénario)'],key='gvf_mode')
+    gid=reach_geometry_id(data); cfg=state.get('gvf14config'); cfg=cfg[1] if cfg and cfg[0]==gid else ('cote',suggest,suggest,.1,.3)
+    glabels=['Cote d’eau commune imposée','Cotes aval distinctes','Hauteur normale aval (par scénario)'];gindex=2 if cfg[0]=='normal' else (0 if cfg[1]==cfg[2] else 1);widgetrev=str(rev)+gid[:12]
+    mode_label=st.radio('Condition à la limite aval',glabels,index=gindex,key='gvf_mode'+widgetrev)
     st.caption('La cote commune est recommandée pour isoler l’effet de la restauration sous une même condition aval. La hauteur normale dépend de la pente locale aval renseignée ; ce choix ne représente pas un niveau mesuré.')
-    cc=st.number_input('Coefficient de contraction',0.,1.,.1,step=.05,key='gvf_cc');ce=st.number_input('Coefficient d’expansion',0.,1.,.3,step=.05,key='gvf_ce')
+    cc=st.number_input('Coefficient de contraction',0.,1.,cfg[3],step=.05,key='gvf_cc'+widgetrev);ce=st.number_input('Coefficient d’expansion',0.,1.,cfg[4],step=.05,key='gvf_ce'+widgetrev)
     st.caption('Valeurs initiales indicatives, à adapter aux transitions. La pente de frottement résulte de Manning ; la pente locale du fond n’est utilisée que pour la condition normale aval.')
-    sig=troncon_signature(data,p)[:12]
+    sig=widgetrev
     if mode_label=='Hauteur normale aval (par scénario)':settings=('normal',None,None,float(cc),float(ce))
     elif mode_label=='Cote d’eau commune imposée':
         if lo>=hi:st.warning('Aucune plage altimétrique aval commune : choisir des cotes distinctes ou vérifier les profils.');return
-        h=st.number_input('Cote aval commune (m)',value=float(suggest),format='%.3f',key='gvf_h'+sig);settings=('cote',float(h),float(h),float(cc),float(ce));st.caption(f'Domaine topographique commun ouvert : {lo:.3f} à {hi:.3f} m (hors contraintes de régime).')
+        h=st.number_input('Cote aval commune (m)',value=float(cfg[1] if cfg[1] is not None and cfg[1]==cfg[2] else suggest),format='%.3f',key='gvf_h'+sig);settings=('cote',float(h),float(h),float(cc),float(ce));st.caption(f'Domaine topographique commun ouvert : {lo:.3f} à {hi:.3f} m (hors contraintes de régime).')
     else:
-        c1,c2=st.columns(2);h1=c1.number_input('Cote aval avant (m)',value=float((min(a.z)+min(a.z[0],a.z[-1]))/2),format='%.3f',key='gvf_ha'+sig);h2=c2.number_input('Cote aval après (m)',value=float((min(b.z)+min(b.z[0],b.z[-1]))/2),format='%.3f',key='gvf_hb'+sig);settings=('cote',float(h1),float(h2),float(cc),float(ce));st.warning('Les différences de cote incluent l’effet des conditions aval distinctes.')
+        c1,c2=st.columns(2);h1=c1.number_input('Cote aval avant (m)',value=float(cfg[1] if cfg[1] is not None else (min(a.z)+min(a.z[0],a.z[-1]))/2),format='%.3f',key='gvf_ha'+sig);h2=c2.number_input('Cote aval après (m)',value=float(cfg[2] if cfg[2] is not None else (min(b.z)+min(b.z[0],b.z[-1]))/2),format='%.3f',key='gvf_hb'+sig);settings=('cote',float(h1),float(h2),float(cc),float(ce));st.warning('Les différences de cote incluent l’effet des conditions aval distinctes.')
+    state['gvf14config']=(gid,gvf14_settings(settings))
     signature=gvf_signature(data,p,settings)
+    if state.get('gvf12result') and state['gvf12result'][0]!=signature:state.pop('gvf12result',None)
     if st.button('Calculer les lignes d’eau',type='primary',key='gvf_run'):
         state.pop('gvf12result',None)
         try:
@@ -2426,15 +2434,17 @@ def hm_page(st,p,rev):
     st.caption('Source : '+data.get('source','Non renseignée')+f' · Q = {p["Q"]:g} m³/s · {len(sections)} sections')
     if st.button('Configurer les sections du tronçon',key='hm13open'):state.hr_page='Tronçon V11';st.rerun()
     saved_gv=state.get('gvf12result');gv_ok=bool(saved_gv and saved_gv[0]==gvf_signature(data,p,saved_gv[1]))
-    mode=st.radio('Origine hydraulique',['Hauteurs normales locales','Lignes d’eau V12 calculées'],horizontal=True,key='hm13mode')
+    gid=reach_geometry_id(data);cfg=state.get('hm14config');cfg=cfg if cfg and cfg[0]==gid else None
+    hs=cfg[2] if cfg else (2650.,float(p['tc']),.2,1.5,.2,1.);widgetrev=str(rev)+gid[:12]
+    mode=st.radio('Origine hydraulique',['Hauteurs normales locales','Lignes d’eau V12 calculées'],index=int(bool(cfg and cfg[3]=='gvf')),horizontal=True,key='hm13mode'+widgetrev)
     gv=mode=='Lignes d’eau V12 calculées'
     if gv and not gv_ok:
         st.info('Calculer d’abord les lignes d’eau pour le tronçon et le débit actuels.')
         if st.button('Ouvrir Lignes d’eau',key='hm13gv'):state.hr_page='Lignes eau V12';st.rerun()
-        return
-    gvid=saved_gv[0] if gv else None
-    if gv:st.caption('Pente de frottement issue des lignes d’eau enregistrées ; condition aval : '+str(saved_gv[1]))
-    else:st.caption('Écoulement uniforme par section ; pente de frottement égale à la pente locale renseignée.')
+        state.pop('hm13result',None)
+    gvid=saved_gv[0] if gv and gv_ok else None
+    if gv and gv_ok:st.caption('Pente de frottement issue des lignes d’eau enregistrées ; condition aval : '+str(saved_gv[1]))
+    elif not gv:st.caption('Écoulement uniforme par section ; pente de frottement égale à la pente locale renseignée.')
     with st.expander('Granulométrie par section et scénario',expanded=True):
         st.caption('Valeurs de départ hypothétiques : D16 = D50/4, D84 = 2,5 × D50 (bornées). Remplacer par des mesures. Une ligne par section et scénario.')
         gkey=hashlib.sha256(json.dumps([[i['section'] for i in sections],p['d50']],allow_nan=False).encode()).hexdigest()[:12]
@@ -2442,14 +2452,22 @@ def hm_page(st,p,rev):
         # A previous validated edit can be reused after navigation, but not for a different list of sections or D50.
         previous=state.get('hm13grainsettings')
         if previous and previous[0]==gkey:initial=previous[1]
-        grains=st.data_editor(initial,disabled=['Section','Scénario'],hide_index=True,num_rows='fixed',width='stretch',key='hm13grains'+gkey+str(rev),column_config={m:st.column_config.NumberColumn(m,min_value=.01,max_value=2000.,format='%.2f') for m in HM_GRAINS})
+        if cfg is not None:initial=cfg[1]
+        # Base stable pendant les reruns du data_editor, y compris si une cellule change.
+        basetoken='hm14base'+widgetrev+gkey
+        if basetoken not in state:state[basetoken]=initial.copy()
+        initial=state[basetoken]
+        grains=st.data_editor(initial,disabled=['Section','Scénario'],hide_index=True,num_rows='fixed',width='stretch',key='hm13grains'+gkey+widgetrev,column_config={m:st.column_config.NumberColumn(m,min_value=.01,max_value=2000.,format='%.2f') for m in HM_GRAINS})
     with st.expander('Hypothèses sédimentaires et plages hydrauliques',expanded=True):
-        c1,c2=st.columns(2);rho=c1.number_input('Masse volumique des grains (kg/m³)',1100.,5000.,2650.,step=50.,key='hm13rho');tc=c2.number_input('Seuil de Shields du module',.001,.5,float(p['tc']),step=.005,format='%.3f',key='hm13tc'+str(p['tc']))
-        c1,c2=st.columns(2);dmin=c1.number_input('Profondeur minimale (m)',0.,99.,.2,step=.1,key='hm13dmin');dmax=c2.number_input('Profondeur maximale (m)',.01,100.,1.5,step=.1,key='hm13dmax');vmin=c1.number_input('Vitesse minimale (m/s)',0.,99.,.2,step=.1,key='hm13vmin');vmax=c2.number_input('Vitesse maximale (m/s)',.01,100.,1.,step=.1,key='hm13vmax')
+        c1,c2=st.columns(2);rho=c1.number_input('Masse volumique des grains (kg/m³)',1000.0001,5000.,hs[0],step=50.,key='hm13rho'+widgetrev);tc=c2.number_input('Seuil de Shields du module',.001,.5,hs[1],step=.005,format='%.3f',key='hm13tc'+widgetrev)
+        c1,c2=st.columns(2);dmin=c1.number_input('Profondeur minimale (m)',0.,100.,hs[2],step=.1,key='hm13dmin'+widgetrev);dmax=c2.number_input('Profondeur maximale (m)',0.000001,100.,hs[3],step=.1,key='hm13dmax'+widgetrev);vmin=c1.number_input('Vitesse minimale (m/s)',0.,100.,hs[4],step=.1,key='hm13vmin'+widgetrev);vmax=c2.number_input('Vitesse maximale (m/s)',0.000001,100.,hs[5],step=.1,key='hm13vmax'+widgetrev)
         st.caption('Plages purement illustratives, à adapter à la question étudiée. La fraction est une aire de section hydraulique, pas une surface d’habitat sur le tronçon.')
     settings=(rho,tc,dmin,dmax,vmin,vmax)
     try:grains=hm_validate_grains(sections,grains);signature=hm_signature(data,p,grains,settings,gvid)
-    except ValueError as exc:st.warning(str(exc));return
+    except ValueError as exc:state.pop('hm13result',None);st.warning(str(exc));return
+    state['hm14config']=(gid,grains,hm_settings(settings),'gvf' if gv else 'normal')
+    if state.get('hm13result') and state['hm13result'][0]!=signature:state.pop('hm13result',None)
+    if gv and not gv_ok:return
     if st.button('Calculer le diagnostic hydromorphologique',type='primary',key='hm13run'):
         state.pop('hm13result',None)
         try:
@@ -2504,6 +2522,138 @@ def v13_tests():
     return pd.DataFrame(rows)
 
 
+# --- V14 : traçabilité, restitution longitudinale et contrôle qualité ---
+def reach_geometry_id(data):
+    return hashlib.sha256(json.dumps(troncon_pack(data),sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def gvf14_settings(values):
+    mode,ha,hb,cc,ce=values
+    cc,ce=float(cc),float(ce)
+    if mode not in ('normal','cote') or not (0<=cc<=1 and 0<=ce<=1):raise ValueError('Conditions aval invalides.')
+    if mode=='normal':
+        if ha is not None or hb is not None:raise ValueError('Cote incompatible avec la condition normale.')
+    else:
+        ha,hb=float(ha),float(hb)
+        if not np.isfinite([ha,hb]).all():raise ValueError('Cotes aval non finies.')
+    return mode,ha,hb,cc,ce
+
+
+def pack14_settings(state):
+    tr=state.get('troncon11'); out={}
+    if not tr:return out
+    gid=reach_geometry_id(tr)
+    gv=state.get('gvf14config'); hm=state.get('hm14config')
+    # Récupération des résultats V13 encore compatibles lors de la première mise à jour.
+    if gv and gv[0]==gid:out['lignes_eau']=list(gvf14_settings(gv[1]))
+    if hm and hm[0]==gid:
+        gr=hm_validate_grains(validate_troncon(tr['sections']),hm[1]);settings=hm_settings(hm[2]);mode=hm[3]
+        if mode not in ('normal','gvf'):raise ValueError('Origine hydraulique invalide.')
+        out['hydromorphologie']={'granulometrie':gr.to_dict('records'),'hypotheses':list(settings),'mode':mode}
+    return out
+
+
+def unpack14_settings(data,state):
+    if not data:return
+    tr=state.get('troncon11')
+    if not tr:raise ValueError('Réglages longitudinaux sans tronçon.')
+    gid=reach_geometry_id(tr)
+    if 'lignes_eau' in data:state['gvf14config']=(gid,gvf14_settings(data['lignes_eau']))
+    if 'hydromorphologie' in data:
+        h=data['hydromorphologie'];gr=hm_validate_grains(validate_troncon(tr['sections']),pd.DataFrame(h['granulometrie']));settings=hm_settings(h['hypotheses']);mode=h['mode']
+        if mode not in ('normal','gvf'):raise ValueError('Origine hydraulique invalide.')
+        state['hm14config']=(gid,gr,settings,mode)
+
+
+def quality14(p,state):
+    rows=[]
+    def add(item,status,detail):rows.append({'Contrôle':item,'État':status,'Détail':detail})
+    for name,k in [('Avant','avant'),('Après','apres')]:
+        s=p[k];add('Profil transversal '+name,'À documenter',str(s.source))
+        try:reach_result(s,p['Q'],p['d50'],p['tc']);add('Calcul local '+name,'OK','Solution obtenue pour le débit courant ; pas de validation terrain.')
+        except ValueError as exc:add('Calcul local '+name,'À vérifier',str(exc))
+    meta=state.get('metadata10',{})
+    for k in ['Cours d’eau / tronçon','Origine et date des levés','Référentiel vertical','Hypothèses et remarques']:
+        add(k,'Renseigné' if str(meta.get(k,'')).strip() else 'À documenter',str(meta.get(k,'')).strip() or 'Information absente.')
+    tr=state.get('troncon11')
+    if tr:
+        try:
+            sec=validate_troncon(tr['sections']);add('Tronçon','OK',f'{len(sec)} sections ; {sec[-1]["pk_m"]-sec[0]["pk_m"]:g} m ; {tr.get("source","")}')
+            add('Repères communs','Renseigné' if tr.get('aligned') and str(tr.get('reference','')).strip() else 'À vérifier',str(tr.get('reference','')) or 'Non renseigné')
+            for k,name in [('avant','Avant'),('apres','Après')]:
+                pk=np.array([i['pk_m'] for i in sec]);z=np.array([min(i[k].z) for i in sec]);sl=-np.diff(z)/np.diff(pk)
+                n=int((sl<=0).sum());add('Pente du fond '+name,'À vérifier' if n else 'Information',f'{n}/{len(sl)} intervalles à fond horizontal ou remontant ; min/max {sl.min():.5g}/{sl.max():.5g} m/m. Ne pas confondre pente entre fonds et pente locale de calcul.')
+            gv=state.get('gvf12result');valid=bool(gv and gv[0]==gvf_signature(tr,p,gv[1]));hm=hm_current(tr,p,state)
+            for label,valid,result in [('Lignes d’eau',valid,gv[2][0] if valid else None),('Hydromorphologie',bool(hm),hm[4][0] if hm else None)]:
+                if valid:
+                    n=int(result['État'].eq('OK').sum());add(label,'OK' if n==len(result) else 'À vérifier',f'{n}/{len(result)} sections-scénarios résolues.')
+                else:add(label,'À calculer','Aucun résultat compatible avec le projet courant.')
+        except (ValueError,TypeError,KeyError) as exc:add('Tronçon','À vérifier',str(exc))
+    else:add('Tronçon','Non renseigné','Module facultatif pour une étude à section unique.')
+    raw=state.get('rawhyd10')
+    if raw is not None:
+        d,source,start,end=raw;expected=(pd.Timestamp(end)-pd.Timestamp(start)).days+1;observed=int(d.date.nunique());add('Chronique hydrologique','OK' if observed==expected else 'À vérifier',f'{observed}/{expected} jours observés ; {source}.')
+    else:add('Chronique hydrologique','Non renseigné','Aucune chronique chargée.')
+    add('Validation indépendante','À documenter','Les tests numériques et les mesures de démonstration ne constituent pas une validation terrain.')
+    return pd.DataFrame(rows)
+
+
+def report_long14(pdf,p,state):
+    from matplotlib.figure import Figure
+    import textwrap
+    def heading(title,subtitle):
+        f=Figure(figsize=(8.27,11.69));f.text(.09,.95,title,fontsize=17,weight='bold',color='#123c43');f.text(.09,.91,subtitle,fontsize=9);return f
+    def note(f,y,msg):f.text(.09,y,'\n'.join(textwrap.wrap(str(msg),102)),fontsize=8.5,va='top',linespacing=1.5)
+    def graph(f,rect,rows,metric,threshold=None):
+        ax=f.add_axes(rect)
+        for name,c in COLORS.items():
+            d=rows[rows['Scénario']==name].sort_values('PK (m)');ax.plot(d['PK (m)'],d[metric],'-o',ms=3,color=c,label=name)
+        if threshold is not None:ax.axhline(threshold,ls=':',color='#666666',lw=1)
+        ax.set(xlabel='PK (m)',ylabel=metric);ax.tick_params(labelsize=8);ax.yaxis.label.set_size(8);ax.xaxis.label.set_size(8);ax.grid(alpha=.22);ax.legend(fontsize=8)
+    f=heading('Traçabilité et contrôle qualité','Hypothèses et provenance — contrôle automatique, non certification');quality=quality14(p,state)
+    y=.865
+    for item,status,detail in quality.itertuples(index=False,name=None):
+        lines=textwrap.wrap(str(detail),100) or ['—'];height=.036+.015*len(lines)
+        if y-height<.09:pdf.savefig(f);f=heading('Traçabilité et contrôle qualité (suite)','Contrôles du projet');y=.865
+        # Limiter la longueur d'une fiche ; le CSV conserve le texte entier.
+        lines=lines[:14];f.text(.09,y,f'{item}  |  {status}',fontsize=9.5,weight='bold',color='#123c43');y-=.020
+        f.text(.09,y,'\n'.join(lines),fontsize=8,va='top',linespacing=1.35);y-=.014*len(lines)+.022
+    pdf.savefig(f)
+    tr=state.get('troncon11')
+    if not tr:return
+    saved=state.get('tr11result');gv=state.get('gvf12result');hm=hm_current(tr,p,state)
+    if saved and saved[0]==troncon_signature(tr,p):
+        rows,areas,intervals=saved[1];f=heading('Tronçon | Diagnostic local',f'Q = {p["Q"]:g} m³/s · Cotes normales indépendantes');graph(f,[.14,.55,.72,.28],rows,'Vitesse moyenne (m/s)');graph(f,[.14,.18,.72,.28],rows,'Contrainte mineure (Pa)');note(f,.105,'Calculs indépendants à chaque section. Les segments reliant les points sont des guides visuels.');pdf.savefig(f)
+        f=heading('Tronçon | Terrassements','Méthode des aires moyennes — estimations géométriques');valid=intervals['État'].eq('OK');c=intervals.loc[valid,'Déblai (m³)'].sum();r=intervals.loc[valid,'Remblai (m³)'].sum();note(f,.85,f'{valid.sum()}/{len(intervals)} intervalles estimés. '+(f'Déblai sur intervalles valides : {c:.2f} m³ ; remblai : {r:.2f} m³.' if valid.any() else 'Aucun volume estimé.'))
+        ax=f.add_axes([.13,.30,.75,.41]);x=np.arange(len(intervals));ax.bar(x-.18,intervals['Déblai (m³)'],.36,label='Déblai');ax.bar(x+.18,intervals['Remblai (m³)'],.36,label='Remblai');ax.set_xticks(x,intervals.Intervalle,rotation=70,fontsize=6);ax.set_ylabel('Volume (m³)');ax.legend();note(f,.10,'Intervalles non estimés exclus des totaux. Pas de foisonnement ni de cubature d’exécution.');pdf.savefig(f)
+    if gv and gv[0]==gvf_signature(tr,p,gv[1]):
+        rows=gv[2][0];n=int(rows['État'].eq('OK').sum());f=heading('Tronçon | Lignes d’eau',f'{n}/{len(rows)} sections-scénarios résolues · Q = {p["Q"]:g} m³/s');note(f,.87,'Condition aval : '+str(gv[1]));graph(f,[.14,.52,.72,.28],rows,'Cote eau (m)');graph(f,[.14,.18,.72,.24],rows,'Pente de frottement (m/m)');note(f,.11,GVF_LIMITS);pdf.savefig(f)
+    if hm:
+        rows,panels=hm[4];settings=hm[2];n=int(rows['État'].eq('OK').sum());f=heading('Hydromorphologie | Mobilité',f'{n}/{len(rows)} sections-scénarios résolues · '+('Pas standards' if hm[3] else 'Hauteurs normales'));note(f,.87,f'Densité = {settings[0]:g} kg/m³ ; seuil de Shields = {settings[1]:g}. Granulométrie par section : voir classeur et JSON.');graph(f,[.14,.52,.72,.27],rows,'Shields D50 / seuil',1);graph(f,[.14,.18,.72,.24],rows,'Puissance spécifique (W/m²)');note(f,.11,'Seuil indicatif, aucune prédiction de transport solide.');pdf.savefig(f)
+        f=heading('Hydromorphologie | Diversité hydraulique','Plages choisies, sans validation biologique');note(f,.87,f'Profondeur : {settings[2]:g}–{settings[3]:g} m ; vitesse : {settings[4]:g}–{settings[5]:g} m/s.');graph(f,[.14,.52,.72,.27],rows,'Surface dans les plages (%)');graph(f,[.14,.18,.72,.24],rows,'CV vitesse panneaux');note(f,.11,HM_LIMITS);pdf.savefig(f)
+
+
+def quality_page14(st,p):
+    st.header('Contrôle qualité du projet')
+    st.caption('V14 — Préparer, vérifier et documenter une étude. Un contrôle OK n’est pas une validation scientifique indépendante.')
+    state=st.session_state;df=quality14(p,state);c=st.columns(3);c[0].metric('Contrôles',len(df));c[1].metric('À vérifier',int(df['État'].eq('À vérifier').sum()));c[2].metric('À documenter',int(df['État'].eq('À documenter').sum()));st.dataframe(df,hide_index=True,width='stretch');st.download_button('Exporter les contrôles CSV',df.to_csv(index=False,sep=';'),'controle_qualite.csv','text/csv')
+    st.subheader('Protocole conseillé pour une étude de terrain')
+    st.markdown('1. Délimiter le tronçon, relever des profils perpendiculaires au chenal et mesurer le fond immergé.\n2. Renseigner un référentiel vertical commun, les PK, les limites du lit mineur et la provenance des levés.\n3. Estimer les rugosités, mesurer les débits et les niveaux d’eau concomitants, et documenter la condition aval.\n4. Caler sur une partie des mesures puis contrôler sur des observations indépendantes. Vérifier la sensibilité à l’espacement des sections et aux paramètres.\n5. Mesurer la granulométrie et documenter le seuil de mobilité. Définir les scénarios, comparer et exporter avec les hypothèses.')
+    st.info('Pour une décision de travaux, compléter par une expertise hydraulique, écologique et réglementaire adaptée au site.')
+
+
+def v14_tests():
+    rows=[]
+    def check(n,v):rows.append({'Test':'V14 '+n,'Réussi':bool(v)})
+    p=dict(nom='Test',Q=20.,d50=20.,tc=.045,avant=default_profile(),apres=default_profile(True));tr=dict(sections=demo_troncon(),source='Fictif',reference='Commun',aligned=True);gid=reach_geometry_id(tr);gr=hm_grains(tr['sections'],20.);gs=('cote',101.7,101.7,.1,.3);hs=(2650.,.045,.2,1.5,.2,1.);state={'troncon11':tr,'gvf14config':(gid,gs),'hm14config':(gid,gr,hs,'gvf')}
+    pp,ss=read_workspace(workspace_bytes(p,state));check('JSON conditions aval',ss['gvf14config'][1]==gs);check('JSON hypothèses HM',ss['hm14config'][2:]==(hs,'gvf'));check('JSON grains',ss['hm14config'][1].equals(hm_validate_grains(tr['sections'],gr)));check('JSON pas de résultats obsolètes','gvf12result' not in ss and 'hm13result' not in ss)
+    check('changement géométrie invalide réglages',pack14_settings(dict(state,troncon11=dict(tr,reference='Autre')))=={});check('ancien JSON compatible',read_workspace(project_bytes(p))[0]['Q']==20.)
+    try:gvf14_settings(('cote',float('nan'),101.7,.1,.3));bad=False
+    except ValueError:bad=True
+    check('cote non finie refusée',bad);check('contrôle validation non certifiée',quality14(p,state).loc[lambda d:d['Contrôle']=='Validation indépendante','État'].iloc[0]=='À documenter')
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -2533,11 +2683,14 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V13.0</span></div>',unsafe_allow_html=True)
-    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydromorphologie V13','Hydromorphologie','landscape'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V14.0</span></div>',unsafe_allow_html=True)
+    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydromorphologie V13','Hydromorphologie','landscape'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Contrôle qualité V14','Contrôle qualité','fact_check'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
     page=st.session_state.hr_page
+    if page!='Hydromorphologie V13':
+        for k in list(st.session_state.keys()):
+            if k.startswith('hm14base'):st.session_state.pop(k,None)
     st.sidebar.markdown('<div class="hrnavtitle">Espace de travail</div>',unsafe_allow_html=True)
     for i,(target,label,icon) in enumerate(nav):
         if target=='Exports et sauvegarde': st.sidebar.markdown('<div class="hrnavtitle hrnavdivider">Restitution</div>',unsafe_allow_html=True)
@@ -2756,12 +2909,12 @@ def workspace():
             meta=st.session_state.setdefault('metadata10',{})
             for label in ['Cours d’eau / tronçon','Origine et date des levés','Référentiel vertical','Hypothèses et remarques']:
                 meta[label]=st.text_area(label,value=meta.get(label,''),max_chars=1000,key='meta10'+label+str(rev))
-        st.download_button('Sauvegarder le projet JSON complet',workspace_bytes(p,st.session_state),'hydrorestore_projet.json','application/json');st.caption('Profils, paramètres, variantes, brouillon et journal, métadonnées, tronçon multi-sections et dernière chronique chargée. Les analyses doivent être recalculées après ouverture. Ne pas partager de données confidentielles.')
+        st.download_button('Sauvegarder le projet JSON complet',workspace_bytes(p,st.session_state),'hydrorestore_projet.json','application/json');st.caption('Profils, paramètres, variantes, brouillon et journal, métadonnées, tronçon multi-sections, réglages longitudinaux V14 et dernière chronique chargée. Les analyses doivent être recalculées après ouverture. Ne pas partager de données confidentielles.')
         f=st.file_uploader('Ouvrir un projet JSON',type='json')
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -2776,14 +2929,17 @@ def workspace():
             if not valid:st.caption('Aucun bilan hydrologique compatible : recalculer dans Hydrologie pour l’inclure.')
             if valid:st.caption('Dernier bilan compatible : '+saved[2]+f' · {saved[1].date.min():%d/%m/%Y} – {saved[1].date.max():%d/%m/%Y}')
             hyd=saved[1] if valid and include else None;source=saved[2] if valid and include else '';science=current_science(p,st.session_state)
-            if hm_current(st.session_state.get('troncon11'),p,st.session_state):st.caption('Le ZIP inclut également le dernier diagnostic hydromorphologique V13 calculé et compatible avec le tronçon. Les hypothèses propres au module figurent dans son classeur Excel ; elles ne sont pas incluses dans le JSON ni dans le PDF.')
+            if hm_current(st.session_state.get('troncon11'),p,st.session_state):st.caption('Le ZIP inclut également le dernier diagnostic hydromorphologique V13 calculé et compatible avec le tronçon. Le PDF étendu comprend également les résultats longitudinaux compatibles ; les réglages V14 sont sauvegardés dans le JSON.')
             st.caption('Dernières analyses compatibles incluses : '+(', '.join({'cal':'calage','mc':'Monte-Carlo'}[k] for k in science) if science else 'aucun calage ou Monte-Carlo calculé pour ces paramètres.'))
-            st.download_button('Rapport scientifique PDF',report_pdf(p,df,hyd,source,aligned,science),'rapport_scientifique.pdf','application/pdf',key='report9')
+            st.download_button('Rapport scientifique PDF',report_pdf(p,df,hyd,source,aligned,science,st.session_state),'rapport_scientifique.pdf','application/pdf',key='report9')
             if st.button('Préparer le ZIP complet',key='zip10'):
                 with st.spinner('Génération des exports…'):st.download_button('Télécharger le ZIP complet',export_zip10(p,st.session_state,df,hyd,source,aligned),'hydrorestore_diagnostic.zip','application/zip',on_click='ignore')
         except ValueError as e:st.warning(str(e))
+    elif page=='Contrôle qualité V14':
+        quality_page14(st,p)
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V14 :** contrôle qualité, traçabilité, conservation des réglages aval et hydromorphologiques validés dans le JSON, rapport longitudinal et contrôles CSV. Les résultats restent à recalculer après réouverture.')
         st.markdown('**V13 :** diagnostic hydromorphologique longitudinal, granulométrie par section/scénario, puissance hydraulique, seuils de mobilité et plages profondeur/vitesse. '+HM_LIMITS)
         st.markdown('**V12.1 :** configuration directe du tronçon : génération de sections, édition du tableau longitudinal, coordonnées et paramètres de chaque profil avant/après, duplication et suppression. Une modification invalide les résultats et nécessite de reconfirmer les repères. Les pentes locales sont indépendantes des altitudes et des PK ; vérifier leur cohérence.')
         st.markdown('**V12 :** module distinct de lignes d’eau permanentes fluviales, pas standards avec condition aval. '+GVF_LIMITS+' [Référence USACE]('+GVF_REF+').')
@@ -2796,7 +2952,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests(),v122_tests(),v13_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests(),v122_tests(),v13_tests(),v14_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
