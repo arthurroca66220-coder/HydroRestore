@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '14.0'
+VERSION = '15.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -782,12 +782,13 @@ def modify_profile(s,action,amount):
     return make_profile(x,z,l,r,s.n,s.nf,s.nright,s.I,'Scénario modifié : '+action,s.connected)
 
 
-def compare(s1,s2,Q,d50,tc):
+def compare(s1,s2,Q,d50,tc,aligned=False):
     a,b=reach_result(s1,Q,d50,tc),reach_result(s2,Q,d50,tc)
     d=pd.DataFrame({'Avant':a,'Après':b}); d['Écart']=d['Après']-d['Avant']; d['Variation (%)']=100*d['Écart']/d['Avant'].replace(0,np.nan)
     # Pas de pourcentage de cote altimétrique (dépend du référentiel) ou d'indicateur booléen.
     for k in d.index:
         if k.startswith(('Cote eau','Sollicitation','Résidu','Débit majeur')): d.loc[k,'Variation (%)']=np.nan
+    if not aligned and 'Cote eau (m)' in d.index:d.loc['Cote eau (m)','Écart']=np.nan
     return d
 
 
@@ -882,6 +883,9 @@ def workspace_bytes(p,state):
     if state.get('troncon11') is not None: archive['troncon11']=troncon_pack(state['troncon11'])
     cfg=pack14_settings(state)
     if cfg:archive['reglages14']=cfg
+    if state.get('gis15') is not None and state.get('troncon11') is not None:
+        try:archive['sig15']=gis_validate(state['gis15'],state['troncon11']['sections'])
+        except (ValueError,TypeError,KeyError):pass
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -904,6 +908,9 @@ def read_workspace(raw):
         state['editor7']={'signature':(p['avant'],p['apres']),'base':profile_from_dict(ed['base']),'draft':profile_from_dict(ed['draft']),'steps':[(profile_from_dict(pr),str(label)[:500]) for pr,label in steps],'serial':0}
     if 'troncon11' in data:state['troncon11']=troncon_unpack(data['troncon11'])
     unpack14_settings(data.get('reglages14'),state)
+    if 'sig15' in data:
+        if 'troncon11' not in state:raise ValueError('Cartographie sans tronçon.')
+        state['gis15']=gis_validate(data['sig15'],state['troncon11']['sections'])
     return p,state
 
 
@@ -1596,7 +1603,14 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         hm=hm_current(tr,p,state)
         if hm:
             hr,hp=hm[4];z.writestr('hydromorphologie/sections.csv',hr.to_csv(index=False,sep=';'));z.writestr('hydromorphologie/panneaux.csv',hp.to_csv(index=False,sep=';'));z.writestr('hydromorphologie/diagnostic.xlsx',hm_excel(hr,hp,hm[1],hm[2]))
-        z.writestr('LIRE.txt','HydroRestore V14 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        
+        if state.get('gis15') is not None and tr is not None:
+            try:
+                payload=gis_geojson(state['gis15'],tr['sections']);table=gis_table(state['gis15'],tr['sections']);z.writestr('sig/cartographie.geojson',payload);z.writestr('sig/positions.csv',table.to_csv(index=False));z.writestr('sig/LIRE.txt',GIS_LIMITS)
+                results,count=gis_results(state['gis15'],p,state)
+                if count:z.writestr('sig/resultats.geojson',results)
+            except (ValueError,TypeError,KeyError):pass
+        z.writestr('LIRE.txt','HydroRestore V15 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -1872,7 +1886,7 @@ def troncon_configure(st,p,data,sections,rev):
                     if not confirm:raise ValueError('Confirmer le remplacement avant de générer.')
                     seq=generate_troncon(p['avant'],p['apres'],count,pk0,length,za,zb,ia,ib)
                     if commit_troncon_edit(state,seq):
-                        state.troncon11['source']='Tronçon généré à partir du projet courant (géométrie dérivée)';st.rerun()
+                        state.troncon11['source']='Tronçon généré à partir du projet courant (géométrie dérivée)';state.pop('gis15',None);st.rerun()
                 except ValueError as e:st.error(str(e))
     st.markdown('**Tableau longitudinal modifiable**')
     st.caption('Modifier directement les cellules. Une nouvelle cote de fond translate verticalement tout le profil, sans changer sa forme. La pente locale est indépendante du chaînage et des altitudes : vérifier leur cohérence.')
@@ -1937,10 +1951,10 @@ def troncon_page(st,p,rev):
         c1,c2=st.columns(2)
         if c1.button('Charger le CSV',disabled=file is None,key='tr11load'):
             try:
-                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=file.name[:200],reference='',aligned=False);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
+                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=file.name[:200],reference='',aligned=False);state.pop('gis15',None);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
             except Exception as e:st.error('Import refusé : '+str(e))
         if c2.button('Recharger la démonstration',key='tr11demo'):
-            state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
+            state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True);state.pop('gis15',None);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
     st.caption('Source : '+data['source'])
     with st.form('tr11ref'+str(rev)):
         ref=st.text_input('Référentiel vertical / repères des profils',value=data['reference'],max_chars=200)
@@ -2590,6 +2604,10 @@ def quality14(p,state):
                 else:add(label,'À calculer','Aucun résultat compatible avec le projet courant.')
         except (ValueError,TypeError,KeyError) as exc:add('Tronçon','À vérifier',str(exc))
     else:add('Tronçon','Non renseigné','Module facultatif pour une étude à section unique.')
+    if tr and state.get('gis15') is not None:
+        try:
+            table=gis_table(state['gis15'],tr['sections']);add('Cartographie SIG','À documenter',f'{len(table)} positions ; écart maximal à l’axe {table.ecart_axe_m.max():.2f} m ; origine déclarée : '+str(state['gis15'].get('source','')))
+        except (ValueError,TypeError,KeyError) as exc:add('Cartographie SIG','À vérifier',str(exc))
     raw=state.get('rawhyd10')
     if raw is not None:
         d,source,start,end=raw;expected=(pd.Timestamp(end)-pd.Timestamp(start)).days+1;observed=int(d.date.nunique());add('Chronique hydrologique','OK' if observed==expected else 'À vérifier',f'{observed}/{expected} jours observés ; {source}.')
@@ -2654,6 +2672,229 @@ def v14_tests():
     return pd.DataFrame(rows)
 
 
+# --- V15 : cartographie et géoréférencement ---
+GIS_LIMITS = ('Les coordonnées sont horizontales (WGS84, longitude/latitude). Le chaînage est estimé par projection locale sur un axe orienté amont → aval. '
+              'Les distances ne remplacent pas un levé géodésique. Les traits de sections sont construits perpendiculairement à l’axe, sauf azimut saisi ; '
+              'ils ne sont pas des levés réels. Aucun fond cartographique ne fournit la bathymétrie. La carte ne représente pas une emprise inondable.')
+GIS_COLUMNS = ['section','lon','lat','x_ref_m','azimut_deg']
+
+
+def gis_axis(points):
+    a=np.asarray(points,dtype=float)
+    if a.ndim!=2 or a.shape[1]!=2 or not 2<=len(a)<=5000 or not np.isfinite(a).all():raise ValueError('Axe : 2 à 5000 couples longitude, latitude finis.')
+    if (abs(a[:,0])>180).any() or (abs(a[:,1])>85).any() or np.ptp(a[:,0])>180:raise ValueError('Coordonnées hors domaine cartographique (pas de passage de l’antiméridien).')
+    return a
+
+
+def gis_projection(points):
+    from pyproj import CRS,Transformer
+    a=gis_axis(points); lon,lat=a.mean(axis=0)
+    local=CRS.from_proj4(f'+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m +no_defs')
+    forward=Transformer.from_crs('EPSG:4326',local,always_xy=True); back=Transformer.from_crs(local,'EPSG:4326',always_xy=True)
+    x,y=forward.transform(a[:,0],a[:,1]); xy=np.column_stack([x,y]); d=np.linalg.norm(np.diff(xy,axis=0),axis=1)
+    if not np.isfinite(xy).all() or np.any(d<.01):raise ValueError('Points de l’axe confondus ou invalides (distance minimale 1 cm).')
+    if d.sum()>100000:raise ValueError('Tronçon cartographique limité à 100 km.')
+    return xy,d,forward,back
+
+
+def gis_import_axis(raw,kind,crs='EPSG:4326'):
+    if len(raw)>2_000_000:raise ValueError('Axe : 2 Mo maximum.')
+    if kind=='csv':
+        frame=pd.read_csv(io.BytesIO(raw),sep=None,engine='python'); cols=['lon','lat'] if crs=='EPSG:4326' else ['X','Y']; a=frame[cols].to_numpy(float)
+        if crs!='EPSG:4326':
+            from pyproj import Transformer
+            a=np.column_stack(Transformer.from_crs(crs,'EPSG:4326',always_xy=True).transform(a[:,0],a[:,1]))
+    elif kind=='kml':
+        import xml.etree.ElementTree as ET
+        if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper() or b'\x00' in raw:raise ValueError('KML : XML UTF-8 simple uniquement, sans DTD ni entités externes.')
+        root=ET.fromstring(raw); lines=root.findall('.//{*}LineString/{*}coordinates')
+        if len(lines)!=1:raise ValueError('KML : un seul LineString attendu.')
+        a=[[float(x) for x in token.split(',')[:2]] for token in lines[0].text.split()]
+    else:
+        obj=json.loads(raw); typ=obj.get('type')
+        if 'crs' in obj:raise ValueError('GeoJSON : exporter en WGS84 (RFC 7946), sans CRS personnalisé.')
+        if typ=='FeatureCollection':
+            if len(obj['features'])!=1:raise ValueError('GeoJSON : une seule entité LineString attendue.')
+            obj=obj['features'][0]
+        if obj.get('type')=='Feature':obj=obj['geometry']
+        if obj.get('type')!='LineString':raise ValueError('GeoJSON : une seule LineString attendue.')
+        a=[p[:2] for p in obj['coordinates']]
+    a=gis_axis(a);gis_projection(a);return a.tolist()
+
+
+def gis_snap(points,lon,lat):
+    xy,d,fwd,back=gis_projection(points); q=np.asarray(fwd.transform(float(lon),float(lat)))
+    if not np.isfinite(q).all():raise ValueError('Position invalide.')
+    v=np.diff(xy,axis=0); t=np.clip(np.sum((q-xy[:-1])*v,axis=1)/(d*d),0,1); foot=xy[:-1]+t[:,None]*v
+    dist=np.linalg.norm(foot-q,axis=1); i=int(np.argmin(dist)); pk=float(d[:i].sum()+t[i]*d[i]); az=float(np.degrees(np.arctan2(v[i,0],v[i,1]))+90)%360
+    return pk,float(dist[i]),az,tuple(map(float,back.transform(*foot[i])))
+
+
+def gis_validate(data,sections):
+    a=gis_axis(data['axis']);gis_projection(a); f=pd.DataFrame(data['positions'],columns=GIS_COLUMNS)
+    names=[s['section'] for s in validate_troncon(sections)]
+    if len(f)!=len(names) or f.section.astype(str).duplicated().any() or set(f.section.astype(str))!=set(names):raise ValueError('Une position unique par section du tronçon courant est requise.')
+    f['section']=f.section.astype(str)
+    for c in GIS_COLUMNS[1:]:f[c]=pd.to_numeric(f[c],errors='raise')
+    if not np.isfinite(f[GIS_COLUMNS[1:]].to_numpy()).all() or (abs(f.lon)>180).any() or (abs(f.lat)>85).any() or ((f.azimut_deg<0)|(f.azimut_deg>=360)).any():raise ValueError('Coordonnées, repères ou azimuts invalides (0 ≤ azimut < 360).')
+    f=f.set_index('section').loc[names].reset_index(); out=dict(axis=a.tolist(),positions=f.to_dict('records'),source=str(data.get('source',''))[:200],fictif=bool(data.get('fictif',False)))
+    return out
+
+
+def gis_table(data,sections):
+    data=gis_validate(data,sections); rows=[]
+    for r in data['positions']:
+        pk,dist,az,foot=gis_snap(data['axis'],r['lon'],r['lat']); rows.append(dict(**r,pk_calc_m=pk,ecart_axe_m=dist,azimut_auto_deg=az,lon_proj=foot[0],lat_proj=foot[1]))
+    return pd.DataFrame(rows)
+
+
+def gis_initial_positions(axis,sections):
+    xy,d,_,back=gis_projection(axis); cum=np.r_[0,np.cumsum(d)]; sec=validate_troncon(sections); pks=np.array([i['pk_m'] for i in sec]); target=(pks-pks[0])/(pks[-1]-pks[0])*cum[-1]; rows=[]
+    for s,k in zip(sec,target):
+        j=min(len(d)-1,int(np.searchsorted(cum,k,side='right')-1)); v=xy[j+1]-xy[j]; pt=xy[j]+(k-cum[j])/d[j]*v; lon,lat=back.transform(*pt); az=(np.degrees(np.arctan2(v[0],v[1]))+90)%360
+        rows.append(dict(section=s['section'],lon=float(lon),lat=float(lat),x_ref_m=float((s['avant'].left+s['avant'].right)/2),azimut_deg=float(az)))
+    return rows
+
+
+def gis_metrics(axis):
+    xy,d,_,_=gis_projection(axis); length=float(d.sum()); direct=float(np.linalg.norm(xy[-1]-xy[0]));return length,direct,(length/direct if direct>=.01 else None)
+
+
+def gis_apply_pk(data,sections,tolerance=10.):
+    f=gis_table(data,sections); pk=f.pk_calc_m.to_numpy();tol=float(tolerance)
+    if not np.isfinite(tol) or tol<0 or (f.ecart_axe_m>tol).any():raise ValueError('Section trop éloignée de l’axe : vérifier les positions et la tolérance.')
+    if np.any(np.diff(pk)<=.01):raise ValueError('Chaînages projetés non strictement croissants : vérifier ordre amont → aval et intersections.')
+    return validate_troncon([dict(s,pk_m=float(k)) for s,k in zip(validate_troncon(sections),pk)])
+
+
+def gis_lines(data,sections):
+    from pyproj import Geod
+    geod=Geod(ellps='WGS84'); data=gis_validate(data,sections); sec={s['section']:s for s in sections}; out=[]
+    for r in data['positions']:
+        s=sec[r['section']]; left=min(s['avant'].x[0],s['apres'].x[0]);right=max(s['avant'].x[-1],s['apres'].x[-1]); ends=[]
+        for x in (left,right):
+            dx=x-r['x_ref_m']; lon,lat,_=geod.fwd(r['lon'],r['lat'],(r['azimut_deg']+(180 if dx<0 else 0))%360,abs(dx));ends.append([float(lon),float(lat)])
+        out.append((r,ends))
+    return out
+
+
+def gis_geojson(data,sections):
+    data=gis_validate(data,sections); rows=gis_table(data,sections).set_index('section'); f=[dict(type='Feature',geometry=dict(type='LineString',coordinates=data['axis']),properties=dict(type='axe',source=data['source'],fictif=data['fictif']))]
+    for r,ends in gis_lines(data,sections):
+        v=rows.loc[r['section']]; props=dict(type='section',section=r['section'],pk_calc_m=float(v.pk_calc_m),ecart_axe_m=float(v.ecart_axe_m),x_ref_m=r['x_ref_m'],azimut_deg=r['azimut_deg'],fictif=data['fictif']); f.append(dict(type='Feature',geometry=dict(type='LineString',coordinates=ends),properties=props));f.append(dict(type='Feature',geometry=dict(type='Point',coordinates=[r['lon'],r['lat']]),properties=dict(props,type='position')))
+    return json.dumps(dict(type='FeatureCollection',features=f),ensure_ascii=False,allow_nan=False).encode()
+
+
+def gis_results(data,p,state):
+    tr=state['troncon11']; data=gis_validate(data,tr['sections']); pos={r['section']:r for r in data['positions']}; features=[]
+    saved=state.get('tr11result'); gv=state.get('gvf12result'); hm=hm_current(tr,p,state)
+    frames=[]
+    if saved and saved[0]==troncon_signature(tr,p):frames.append(('normale_locale',saved[1][0]))
+    if gv and gv[0]==gvf_signature(tr,p,gv[1]):frames.append(('ligne_eau',gv[2][0]))
+    if hm:frames.append(('hydromorphologie',hm[4][0]))
+    for module,frame in frames:
+        for row in json.loads(frame.to_json(orient='records')):
+            r=pos[row['Section']]; props=dict(row,module=module,debit_m3s=p['Q'],axe_fictif=data['fictif'],source_axe=data['source'],version=VERSION)
+            features.append(dict(type='Feature',geometry=dict(type='Point',coordinates=[r['lon'],r['lat']]),properties=props))
+    return json.dumps(dict(type='FeatureCollection',features=features),ensure_ascii=False,allow_nan=False).encode(),len(features)
+
+
+def gis_map(data,sections,style='OpenStreetMap',stations=None):
+    axis=np.asarray(data['axis']); length,_,_=gis_metrics(axis); fig=go.Figure(go.Scattermap(lon=axis[:,0],lat=axis[:,1],mode='lines+markers',name='Axe amont → aval',line=dict(color='#167f85',width=4),marker=dict(size=5)))
+    for i,(r,ends) in enumerate(gis_lines(data,sections)):
+        fig.add_trace(go.Scattermap(lon=[e[0] for e in ends],lat=[e[1] for e in ends],mode='lines',line=dict(color='#c46a36',width=3),name='Sections',legendgroup='sections',showlegend=i==0,hovertext=r['section'],hoverinfo='text'))
+    rows=gis_table(data,sections); fig.add_trace(go.Scattermap(lon=rows.lon,lat=rows.lat,mode='markers+text',text=rows.section,textposition='top right',name='Position des sections',marker=dict(color='#b25324',size=10),customdata=rows[['pk_calc_m','ecart_axe_m']],hovertemplate='%{text}<br>PK %{customdata[0]:.1f} m<br>Écart axe %{customdata[1]:.1f} m<extra></extra>'))
+    if stations is not None and not stations.empty:fig.add_trace(go.Scattermap(lon=stations.lon,lat=stations.lat,text=stations.Station,customdata=stations.Code,mode='markers',marker=dict(size=9,color='#4464a6'),name='Stations Hub’Eau',hovertemplate='%{text}<br>%{customdata}<extra></extra>'))
+    m=dict(style='open-street-map',center=dict(lon=float(axis[:,0].mean()),lat=float(axis[:,1].mean())),zoom=float(np.clip(15-np.log2(max(length,400)/400),5,17)))
+    if style=='Orthophotos IGN':
+        m['style']='white-bg'; m['layers']=[dict(sourcetype='raster',source=['https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}'],sourceattribution='© IGN – Géoplateforme',below='traces')]
+    elif style=='Sans fond':m['style']='white-bg'
+    fig.update_layout(map=m,height=560,margin=dict(t=10,b=10,l=0,r=0),legend=dict(orientation='h',y=1.03));return fig
+
+
+def gis_page(st,p,rev):
+    st.header('Cartographie SIG · géoréférencement');st.caption(GIS_LIMITS)
+    state=st.session_state
+    if 'troncon11' not in state:st.info('Créer ou importer d’abord un tronçon dans « Tronçon fluvial ».');return
+    sections=validate_troncon(state['troncon11']['sections']); data=state.get('gis15');
+    with st.expander('1 · Définir l’axe du cours d’eau',expanded=data is None):
+        st.caption('Ordre amont → aval. GeoJSON et KML : une LineString WGS84. CSV : colonnes lon,lat en degrés ou X,Y en Lambert-93 (m).')
+        st.download_button('Modèle CSV fictif', 'lon,lat\n-1.4000,43.3600\n-1.3990,43.3602\n-1.3980,43.3598\n-1.3970,43.3601\n','axe_exemple_fictif.csv','text/csv')
+        src=st.radio('Source axe',['Saisie manuelle','Fichier SIG'],horizontal=True,key='gis15src'); candidate=None
+        if src=='Fichier SIG':
+            file=st.file_uploader('Axe GeoJSON, KML ou CSV',type=['geojson','json','kml','csv'],key='gis15file');crs=st.selectbox('Référentiel du CSV',['EPSG:4326','EPSG:2154'],key='gis15crs')
+            if file:
+                try:candidate=gis_import_axis(file.getvalue(),file.name.lower().rsplit('.',1)[-1],crs)
+                except Exception as e:st.error('Import refusé : '+str(e))
+        else:
+            base=data['axis'] if data else [[-1.4,43.36],[-1.399,43.3602],[-1.398,43.3598],[-1.397,43.3601]]
+            edit=st.data_editor(pd.DataFrame(base,columns=['lon','lat']),num_rows='dynamic',hide_index=True,key='gis15axis'+str(rev));candidate=edit[['lon','lat']].to_numpy().tolist()
+        origin=st.text_input('Origine / date de l’axe',value=data['source'] if data else 'Exemple fictif, non levé',key='gis15origin'+str(rev),max_chars=200);fictif=st.checkbox('Axe de démonstration ou hypothétique',value=True if data is None else data['fictif'],key='gis15fiction'+str(rev))
+        if st.button('Enregistrer l’axe et proposer les positions',disabled=candidate is None,key='gis15saveaxis'):
+            try:
+                a=gis_axis(candidate).tolist();state.gis15=gis_validate(dict(axis=a,positions=gis_initial_positions(a,sections),source=origin,fictif=fictif),sections);state.rev6+=1;st.rerun()
+            except Exception as e:st.error(str(e))
+    if data is None:return
+    try:data=gis_validate(data,sections)
+    except (ValueError,TypeError,KeyError) as e:st.warning('Géoréférencement à reprendre : '+str(e)+' Réenregistrer l’axe pour proposer des positions adaptées.');return
+    st.caption('Source : '+data['source']+' · '+('Axe fictif / hypothétique' if data['fictif'] else 'Origine déclarée, non vérifiée')+' · Les positions proposées ne constituent pas des levés.')
+    length,direct,sinu=gis_metrics(data['axis']); c=st.columns(3);c[0].metric('Longueur de l’axe',f'{length:.1f} m');c[1].metric('Distance directe',f'{direct:.1f} m');c[2].metric('Sinuosité',f'{sinu:.3f}' if sinu is not None else 'Non définie')
+    with st.expander('2 · Positionner les sections',expanded=True):
+        st.caption('Les positions proposées sont interpolées selon les PK existants : les remplacer par les positions relevées. x_ref est la coordonnée transversale correspondant au point lon/lat ; azimut de x croissant (rive gauche → droite), en degrés depuis le nord.')
+        st.download_button('Modèle CSV des positions',pd.DataFrame(data['positions']).to_csv(index=False),'positions_sections.csv','text/csv'); f=st.file_uploader('Importer positions CSV',type='csv',key='gis15positions'+str(rev)); base=pd.DataFrame(data['positions'])
+        if f:
+            try:
+                if f.size>100000:raise ValueError('100 ko maximum.')
+                base=pd.DataFrame(gis_validate(dict(data,positions=pd.read_csv(f,sep=None,engine='python').to_dict('records')),sections)['positions'])
+            except Exception as e:st.error('Positions refusées : '+str(e));return
+        frame=st.data_editor(base[GIS_COLUMNS],hide_index=True,disabled=['section'],key='gis15edit'+str(rev))
+        if st.button('Enregistrer les positions',key='gis15savepos'):
+            try:state.gis15=gis_validate(dict(data,positions=frame.to_dict('records')),sections);state.rev6+=1;st.rerun()
+            except Exception as e:st.error(str(e))
+    tab=gis_table(data,sections);st.dataframe(tab[['section','pk_calc_m','ecart_axe_m','azimut_auto_deg']].round(3),hide_index=True,width='stretch')
+    style=st.selectbox('Fond de carte',['OpenStreetMap','Orthophotos IGN','Sans fond'],key='gis15style'); stations=None
+    with st.expander('Stations hydrométriques Hub’Eau'):
+        dept=st.text_input('Département',value='64',key='gis15dept').strip().upper()
+        if st.button('Charger les stations',key='gis15station'):
+            try:
+                with st.spinner('Interrogation de Hub’Eau…'):state.gis15stations=(dept,fetch_stations(dept))
+            except Exception as e:st.error(str(e))
+        saved=state.get('gis15stations')
+        if saved and saved[0]==dept and not saved[1].empty:
+            stations=saved[1]; code=st.selectbox('Station',stations.Code.tolist(),format_func=lambda x:stations.loc[stations.Code==x,'Station'].iloc[0]+' — '+x,key='gis15stationcode')
+            if st.button('Utiliser dans Hydrologie',key='gis15use'):state.stationcode9=code;st.success('Code transmis au module Hydrologie.')
+    st.plotly_chart(gis_map(data,sections,style,stations),width='stretch',key='gis15map');st.caption('Fonds externes soumis à disponibilité ; choisir « Sans fond » si nécessaire. Les positions et traits ne représentent pas une zone inondable.')
+    st.subheader('3 · Transférer les chaînages vers le modèle')
+    tol=st.number_input('Distance maximale de projection sur l’axe (m)',0.,1000.,10.,key='gis15tol');confirm=st.checkbox('Je confirme les positions, l’ordre amont → aval et souhaite remplacer les PK du tronçon',key='gis15confirm'+str(rev))
+    if st.button('Appliquer les chaînages calculés',disabled=not confirm,type='primary',key='gis15apply'):
+        try:
+            checked=gis_apply_pk(data,sections,tol); changed=commit_troncon_edit(state,checked)
+            if changed:state.pop('hm13result',None);st.rerun()
+            else:st.info('Chaînages déjà identiques.')
+        except Exception as e:st.error(str(e))
+    st.caption('Cette opération invalide les résultats longitudinaux et nécessite de reconfirmer les repères du tronçon. Les altitudes et les pentes locales ne sont pas modifiées.')
+    st.subheader('4 · Exporter vers QGIS');st.download_button('GeoJSON WGS84 (axe, sections, positions)',gis_geojson(data,sections),'hydrorestore_sig.geojson','application/geo+json');st.download_button('Table des positions et PK CSV',tab.to_csv(index=False),'hydrorestore_positions.csv','text/csv')
+    payload,count=gis_results(data,p,state)
+    if count:st.download_button('Résultats compatibles géoréférencés (GeoJSON)',payload,'hydrorestore_resultats_sig.geojson','application/geo+json')
+    else:st.caption('Calculer le diagnostic du tronçon, les lignes d’eau ou l’hydromorphologie pour exporter les résultats géoréférencés.')
+
+
+def v15_tests():
+    rows=[]
+    def check(n,v):rows.append({'Test':'V15 '+n,'Réussi':bool(v)})
+    def rejects(fn):
+        try:fn();return False
+        except (ValueError,TypeError,KeyError):return True
+    axis=[[-1.4,43.36],[-1.398,43.36],[-1.396,43.36]];sec=demo_troncon();length,direct,sinu=gis_metrics(axis);d=gis_validate(dict(axis=axis,positions=gis_initial_positions(axis,sec),source='Fictif',fictif=True),sec);tab=gis_table(d,sec)
+    check('longueur positive',320<length<330);check('sinuosité quasi rectiligne',abs(sinu-1)<1e-5);check('projection début',abs(tab.pk_calc_m.iloc[0])<.001);check('projection fin',abs(tab.pk_calc_m.iloc[-1]-length)<.001);check('distance axe nulle',tab.ecart_axe_m.max()<.001);check('PK strictement croissants',np.all(np.diff(tab.pk_calc_m)>0));check('application PK',abs(gis_apply_pk(d,sec)[-1]['pk_m']-length)<.001);check('ordre inverse refusé',rejects(lambda:gis_apply_pk(dict(d,axis=axis[::-1]),sec)));check('axe doublon refusé',rejects(lambda:gis_projection([axis[0],axis[0]])));check('position manquante refusée',rejects(lambda:gis_validate(dict(d,positions=d['positions'][:-1]),sec)));check('GeoJSON export',len(json.loads(gis_geojson(d,sec))['features'])==11);check('GeoJSON import',gis_import_axis(json.dumps(dict(type='LineString',coordinates=axis)).encode(),'geojson')==axis);check('KML import',gis_import_axis(b'<kml xmlns="http://www.opengis.net/kml/2.2"><LineString><coordinates>-1.4,43.36 -1.398,43.36 -1.396,43.36</coordinates></LineString></kml>','kml')==axis);check('CSV import',gis_import_axis(b'lon,lat\n-1.4,43.36\n-1.398,43.36\n-1.396,43.36\n','csv')==axis)
+    from pyproj import Transformer
+    X,Y=Transformer.from_crs(4326,2154,always_xy=True).transform(*np.asarray(axis).T); check('Lambert-93',np.allclose(gis_import_axis(pd.DataFrame(dict(X=X,Y=Y)).to_csv(index=False).encode(),'csv','EPSG:2154'),axis));check('carte IGN valide',len(gis_map(d,sec,'Orthophotos IGN').layout.map.layers)==1)
+    p=dict(nom='Test',Q=20.,d50=20.,tc=.045,avant=default_profile(),apres=default_profile(True));tr=dict(sections=sec,source='Fictif',reference='Commun',aligned=True);_,s=read_workspace(workspace_bytes(p,{'troncon11':tr,'gis15':d}));check('JSON SIG',s['gis15']==d)
+    stt={'troncon11':tr,'gis15':d,'tr11result':(troncon_signature(tr,p),troncon_diagnostic(sec,20.,20.,.045,True))};payload,count=gis_results(d,p,stt);check('résultats SIG compatibles',count==10 and len(json.loads(payload)['features'])==10);check('résultats SIG obsolètes exclus',gis_results(d,dict(p,Q=21.),stt)[1]==0)
+    check('écart cote masqué sans confirmation',pd.isna(compare(p['avant'],p['apres'],20.,20.,.045).loc['Cote eau (m)','Écart']));check('écart cote autorisé après confirmation',np.isfinite(compare(p['avant'],p['apres'],20.,20.,.045,True).loc['Cote eau (m)','Écart']))
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -2683,8 +2924,8 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V14.0</span></div>',unsafe_allow_html=True)
-    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydromorphologie V13','Hydromorphologie','landscape'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Contrôle qualité V14','Contrôle qualité','fact_check'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V15.0</span></div>',unsafe_allow_html=True)
+    nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Tronçon V11','Tronçon fluvial','route'),('Cartographie V15','Cartographie SIG','map'),('Lignes eau V12','Lignes d’eau','show_chart'),('Hydromorphologie V13','Hydromorphologie','landscape'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Science V9','Analyse scientifique','science'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Contrôle qualité V14','Contrôle qualité','fact_check'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
     page=st.session_state.hr_page
@@ -2766,8 +3007,11 @@ def workspace():
         editor7(st,p,rev)
     elif page=='Diagnostic hydraulique':
         st.header('Diagnostic comparatif')
+        refkey='localdatum15'+hashlib.sha256(json.dumps([asdict(a),asdict(b)],sort_keys=True).encode()).hexdigest()[:16]
+        datum=st.checkbox('Je confirme un même référentiel vertical pour ces deux profils',key=refkey)
+        if not datum:st.caption('Écart de cote absolue masqué sans confirmation ; les profondeurs restent comparables.')
         try:
-            d=compare(a,b,Q,d50,tc); r=[reach_result(s,Q,d50,tc) for s in (a,b)]
+            d=compare(a,b,Q,d50,tc,aligned=datum); r=[reach_result(s,Q,d50,tc) for s in (a,b)]
             cols=st.columns(4)
             for col,k in zip(cols,['Hauteur max (m)','Vitesse moyenne (m/s)','Section active (m²)','Contrainte mineure (Pa)']):
                 col.metric(k,f'{d.loc[k,"Après"]:.2f}',f'{d.loc[k,"Variation (%)"]:+.1f} %' if np.isfinite(d.loc[k,'Variation (%)']) else None,delta_color='off')
@@ -2775,7 +3019,7 @@ def workspace():
             for col,s,res,name in zip(st.columns(2),[a,b],r,['Avant','Après']):
                 with col:
                     st.subheader(name); fig=reach_fig(s,res['Cote eau (m)']);fig.update_xaxes(range=[min(a.x[0],b.x[0]),max(a.x[-1],b.x[-1])]);fig.update_yaxes(range=[min(min(a.z),min(b.z)),max(max(a.z),max(b.z))]); st.plotly_chart(fig,width='stretch',key='diag'+name)
-            st.dataframe(d.round(3),width='stretch');st.caption('Échelles communes. Une cote est comparable uniquement si le référentiel vertical est commun. Puissance spécifique = ρgQI / largeur active.')
+            st.dataframe(d.round(3),width='stretch');st.caption('Échelles communes. Une cote est comparable uniquement si le référentiel vertical est commun. Dans les exports généraux, l’écart de cote absolue est masqué par précaution. Puissance spécifique = ρgQI / largeur active.')
         except ValueError as e:st.warning(str(e))
         if st.checkbox('Visualiser la relation cote / débit et les transitions',value=False):
             fig=go.Figure()
@@ -2797,6 +3041,8 @@ def workspace():
             fig.update_layout(height=650);fig.update_xaxes(title_text='Débit (m³/s)');st.plotly_chart(fig,width='stretch')
     elif page=='Tronçon V11':
         troncon_page(st,p,rev)
+    elif page=='Cartographie V15':
+        gis_page(st,p,rev)
     elif page=='Hydromorphologie V13':
         hm_page(st,p,rev)
     elif page=='Lignes eau V12':
@@ -2914,7 +3160,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -2939,6 +3185,7 @@ def workspace():
         quality_page14(st,p)
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V15 :** cartographie WGS84, axe GeoJSON/KML/CSV, calcul du chaînage par projection locale, export SIG. '+GIS_LIMITS+' [IGN Géoplateforme](https://data.geopf.fr/) · [Plotly MapLibre](https://plotly.com/python/mapbox-layers/).')
         st.markdown('**V14 :** contrôle qualité, traçabilité, conservation des réglages aval et hydromorphologiques validés dans le JSON, rapport longitudinal et contrôles CSV. Les résultats restent à recalculer après réouverture.')
         st.markdown('**V13 :** diagnostic hydromorphologique longitudinal, granulométrie par section/scénario, puissance hydraulique, seuils de mobilité et plages profondeur/vitesse. '+HM_LIMITS)
         st.markdown('**V12.1 :** configuration directe du tronçon : génération de sections, édition du tableau longitudinal, coordonnées et paramètres de chaque profil avant/après, duplication et suppression. Une modification invalide les résultats et nécessite de reconfirmer les repères. Les pentes locales sont indépendantes des altitudes et des PK ; vérifier leur cohérence.')
@@ -2952,7 +3199,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests(),v122_tests(),v13_tests(),v14_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests(),v9_tests(),v10_tests(),v11_tests(),v12_tests(),v121_tests(),v122_tests(),v13_tests(),v14_tests(),v15_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
