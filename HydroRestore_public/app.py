@@ -2,7 +2,7 @@ from hydrorestore_core import *
 
 NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Territoire V22','Carte du projet','map',True),('Cartographie V15','Réglages SIG avancés','map',False)]),
- ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Vue 3D V24','Vue 3D avant / après','view_in_ar',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
+ ('Restauration','edit',[('Restauration V22','Sections du tronçon','edit',True),('Reméandrage V23','Reméandrage cartographique','map',True),('Morphologie V25','Mouilles, radiers et bancs','landscape',True),('Vue 3D V24','Vue 3D avant / après','view_in_ar',True),('Éditeur de restauration','Atelier transversal indépendant','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
@@ -68,7 +68,7 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V24 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon=brand_image21('icon'),layout='wide',menu_items={'About':'FluvioRestore V25 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.logo(brand_image21('white'),icon_image=brand_image21('icon'),size='large')
     st.markdown(CSS21+CSS22+CSS23,unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
@@ -110,6 +110,8 @@ def workspace():
         territory_page22(st,p,rev,go_to)
     elif page=='Reméandrage V23':
         remap_page23(st,p,rev,go_to)
+    elif page=='Morphologie V25':
+        morph25_page(st,p,rev,go_to)
     elif page=='Vue 3D V24':
         view24_page(st,p,rev,go_to)
     elif page=='Restauration V22':
@@ -313,7 +315,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','design23','hyd23result','mesh24result','mesh24download','morph25journal','morph25undo','morph25preview','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -361,6 +363,7 @@ def workspace():
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
         st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
         st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
+        st.markdown('**V25 :** interventions géométriques longitudinales, mouilles, radiers et bancs, avec volumes indicatifs et modification des profils projetés.')
         st.markdown('**V24 :** maillage 3D du corridor, profils et surfaces d’eau géométriques avant / après. Aucun MNT ni simulation 2D.')
         st.markdown('**V23 :** dessin des axes sur carte Leaflet, tracé restauré distinct, comparaison de chaînages et simulation exploratoire par axe. Le déplacement des profils est une hypothèse géométrique et non un levé du terrain.')
         st.markdown('**V22 :** parcours orienté projet, carte centrale, création explicite du tronçon depuis un axe, lecture des profils liés aux sections, contrôle des chaînages.')
@@ -383,7 +386,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests24();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests25();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -726,7 +729,7 @@ def project_dashboard21(st,p,go_to):
 def guide20(st,go_to):
     en=st.session_state.get('fr20_language')=='English'
     st.header('Getting started' if en else 'Guide de démarrage')
-    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V24 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V25 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
     if en:
         st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
 
@@ -806,6 +809,7 @@ def landing22(st,p,go_to):
 
 def restore_page22(st,p,rev,go_to):
     st.header('03 · Restauration — sections du projet')
+    st.button('Créer des mouilles, radiers et bancs',key='morph25fromrest',type='primary',on_click=go_to,args=('Morphologie V25',))
     c24=st.columns(2);c24[0].button('Ouvrir l’atelier de reméandrage sur la carte',type='primary',key='r23fromrest',on_click=go_to,args=('Reméandrage V23',));c24[1].button('Visualiser le projet en 3D',key='v24fromrest',on_click=go_to,args=('Vue 3D V24',))
     state=st.session_state;tr=state.get('troncon11')
     if not tr:
@@ -1071,7 +1075,72 @@ def view24_page(st,p,rev,go_to):
                 st.download_button('Vue 3D interactive autonome (HTML)',dl[1],'fluviorestore_vue_3d.html','text/html',key='v24html',on_click='ignore');st.download_button('Maillages et métadonnées (ZIP)',dl[2],'fluviorestore_maillages_3d.zip','application/zip',key='v24zip',on_click='ignore')
     elif result:st.info('Le projet ou les paramètres ont changé. Reconstruire les maillages.')
     st.warning(LIMITS24)
+    st.button('Modifier la morphologie du lit',key='morph25from3d',on_click=go_to,args=('Morphologie V25',))
     st.button('Retour au reméandrage',key='v24return',on_click=go_to,args=('Reméandrage V23',))
+
+
+
+
+def morph25_page(st,p,rev,go_to):
+    state=st.session_state;tr=state.get('troncon11');geo=state.get('gis15');design=design23_current(state)
+    st.header('Atelier morphologique · mouilles, radiers et bancs')
+    st.caption('Concevez un aménagement, prévisualisez les profils et les volumes, puis appliquez-le au scénario restauré. L’état initial reste intact.')
+    if not tr:
+        st.info('Définir un tronçon dans Territoire avant de concevoir les aménagements.');st.button('Ouvrir Territoire',key='m25map',on_click=go_to,args=('Territoire V22',));return
+    try:pk,label=morph25_chainage(tr,geo,design)
+    except (ValueError,TypeError,KeyError) as e:st.warning(str(e));st.button('Vérifier le tronçon',key='m25fix',on_click=go_to,args=('Tronçon V11',));return
+    if not tr.get('aligned') or not str(tr.get('reference','')).strip():
+        st.warning('Confirmer les repères x et z communs avant toute intervention.');st.button('Confirmer dans Tronçon fluvial',key='m25align',on_click=go_to,args=('Tronçon V11',));return
+    if state.get('design23') and design is None:st.warning('Tracé restauré incompatible : corriger dans Reméandrage avant de modifier le lit.');return
+    span=float(pk[-1]-pk[0]);ss=validate_troncon(tr['sections']);suffix=str(rev)
+    cols=st.columns(3);cols[0].metric('Sections disponibles',len(ss));cols[1].metric('Longueur de conception',f'{span:.1f} m');cols[2].metric('Espacement maximal',f'{max(np.diff(pk)):.1f} m')
+    st.caption(label+' · Les interventions sont échantillonnées sur les profils existants, sans création automatique de profils intermédiaires.')
+    kind=st.radio('Intervention',['Mouille','Radier','Banc alluvial'],horizontal=True,key='m25kind')
+    desc={'Mouille':'Creusement local du lit mineur.','Radier':'Rehaussement local du lit mineur.','Banc alluvial':'Dépôt géométrique prescrit, excentré vers une rive.'}
+    st.info(desc[kind]);c=st.columns(3)
+    center=c[0].number_input('PK du centre (m)',min_value=float(pk[0]),max_value=float(pk[-1]),value=float((pk[0]+pk[-1])/2),format='%.3f',key='m25center'+suffix)
+    length=c[1].number_input('Longueur de l’intervention (m)',min_value=min(.01,span*.1),max_value=span,value=span*.8,format='%.3f',key='m25length'+suffix)
+    height=c[2].number_input('Amplitude verticale (m)',min_value=.01,max_value=10.,value=.3,step=.05,key='m25height'+suffix)
+    c=st.columns(2);kindkey=kind.replace(' ','')
+    lateral=c[0].slider('Position transversale (% du lit mineur, gauche → droite)',5,95,25 if kind=='Banc alluvial' else 50,step=5,key='m25lateral'+kindkey)
+    width=c[1].slider('Largeur (% du lit mineur)',5,100,40 if kind=='Banc alluvial' else 80,step=5,key='m25width'+kindkey)
+    params=dict(kind=kind,center=center,length=length,height=height,lateral=lateral/100,width=width/100)
+    try:
+        params=morph25_params(**params);sig=morph25_signature(tr,geo,design,params)
+    except ValueError as e:st.warning(str(e));sig=None
+    if st.button('Prévisualiser l’intervention',type='primary',disabled=sig is None,key='m25previewbutton'):
+        state.pop('morph25preview',None)
+        try:state['morph25preview']=(sig,morph25_preview(tr,params,geo,design))
+        except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    saved=state.get('morph25preview')
+    if saved and saved[0]==sig and sig is not None:
+        result=saved[1];c=st.columns(3);c[0].metric('Déblai estimé',f"{result['cut']:.2f} m³");c[1].metric('Remblai estimé',f"{result['fill']:.2f} m³");c[2].metric('Sections touchées',result['affected'])
+        if result['affected']<3:st.warning('Moins de trois sections intérieures échantillonnent cet aménagement : les formes et volumes sont particulièrement approximatifs. Ajouter des profils pour affiner.')
+        chart21(st,morph25_fig(tr,result),width='stretch',key='m25longfig')
+        affected=result['table'].loc[result['table']['Amplitude prescrite au centre (m)'].abs()>0,'Section'].tolist()
+        selected=st.selectbox('Profil transversal à examiner',affected,key='m25profile'+sig[:12]);a=next(s['apres'] for s in ss if s['section']==selected);b=next(s['apres'] for s in result['sections'] if s['section']==selected)
+        chart21(st,earthwork_fig(a,b),width='stretch',key='m25crossfig')
+        with st.expander('Détail des aires et des volumes estimés'):
+            st.dataframe(result['table'],hide_index=True,width='stretch');st.dataframe(result['intervals'],hide_index=True,width='stretch')
+            st.download_button('Exporter les aires (CSV)',result['table'].to_csv(index=False),'morphologie_sections.csv','text/csv',key='m25csv',on_click='ignore');st.download_button('Exporter les volumes (CSV)',result['intervals'].to_csv(index=False),'morphologie_volumes.csv','text/csv',key='m25volcsv',on_click='ignore')
+        if geo is not None and st.button('Prévisualiser le terrain 3D (sans eau)',key='m25preview3d'):
+            try:
+                with st.spinner('Construction du corridor…'):meshes,_=build24(dict(tr,sections=result['sections']),geo,design,resolution=60)
+                chart21(st,figures24(meshes,6,True,False),width='stretch',key='m25meshpreview')
+            except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+        st.caption('Les anciens calculs hydrauliques seront invalidés. Les réglages V17/V18 associés à l’ancienne géométrie devront être revérifiés dans leurs modules ; ils ne sont pas automatiquement transférés.')
+        if st.button('Appliquer au scénario restauré',type='primary',key='m25apply'):
+            try:morph25_commit(state,result);st.rerun()
+            except ValueError as e:st.error(str(e))
+    elif saved:st.caption('Paramètres modifiés : relancer la prévisualisation.')
+    journal=state.get('morph25journal');undo=state.get('morph25undo')
+    if journal and journal[0]==reach_geometry_id(tr):
+        st.subheader('Interventions enregistrées');st.dataframe(pd.DataFrame(journal[1]),hide_index=True,width='stretch');st.download_button('Journal des interventions (CSV)',pd.DataFrame(journal[1]).to_csv(index=False),'morphologie_journal.csv','text/csv',key='m25journalcsv',on_click='ignore')
+    if undo and undo[0]==reach_geometry_id(tr):
+        if st.button('Annuler la dernière intervention',key='m25undo'):
+            morph25_undo(state);st.rerun()
+    st.warning(LIMITS25)
+    c=st.columns(3);c[0].button('Voir la 3D du projet',key='m25goto3d',on_click=go_to,args=('Vue 3D V24',));c[1].button('Recalculer l’hydraulique',key='m25hyd',on_click=go_to,args=('Hydraulique V17',));c[2].button('Sauvegarder le projet',key='m25save',on_click=go_to,args=('Exports et sauvegarde',))
 
 
 if __name__=='__main__':

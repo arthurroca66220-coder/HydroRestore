@@ -1,4 +1,4 @@
-"""FluvioRestore V24 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V25 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '24.0'
+VERSION = '25.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -903,6 +903,8 @@ def workspace_bytes(p,state):
     if v19 and tr and v19[0]==reach_geometry_id(tr):archive['references19']={'observations':validate_reference19(v19[1]).to_dict('records'),'meta':v19[2]}
     design=design23_current(state)
     if design:archive['trace23']=design
+    journal=state.get('morph25journal')
+    if tr and journal and journal[0]==reach_geometry_id(tr):archive['morphologie25']=journal[1]
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -942,6 +944,16 @@ def read_workspace(raw):
     if 'trace23' in data:
         if 'gis15' not in state:raise ValueError('Tracé V23 sans axe SIG.')
         state['design23']=design23_validate(state['gis15'],data['trace23'])
+    if 'morphologie25' in data:
+        if 'troncon11' not in state:raise ValueError('Journal V25 sans tronçon.')
+        rows=data['morphologie25']
+        if not isinstance(rows,list) or len(rows)>50:raise ValueError('Journal V25 invalide.')
+        clean=[]
+        for row in rows:
+            cfg=morph25_params(**{k:row[k] for k in ('kind','center','length','height','lateral','width')}); a,b=float(row['deblai_m3']),float(row['remblai_m3']); n=int(row['sections'])
+            if not np.isfinite([a,b]).all() or min(a,b)<0 or not 1<=n<=30:raise ValueError('Volumes ou sections du journal invalides.')
+            clean.append(dict(cfg,axe=str(row['axe'])[:100],sections=n,deblai_m3=a,remblai_m3=b))
+        state['morph25journal']=(reach_geometry_id(state['troncon11']),clean)
     return p,state
 
 
@@ -4054,3 +4066,115 @@ def mesh24_export(meshes,hyd,geo,design,Q,stage,settings,resolution):
                     z.writestr(f'{label}/{s}_sommets.csv',pd.DataFrame(m[k],columns=['x_m','y_m','z_m']).to_csv(index=False));z.writestr(f'{label}/{s}_triangles.csv',pd.DataFrame(m[f],columns=['i','j','k']).to_csv(index=False))
         if hyd is not None:z.writestr('hydraulique.csv',hyd.to_csv(index=False))
     return buf.getvalue()
+
+# --- V25 : interventions morphologiques longitudinales sur les profils projetés ---
+LIMITS25 = ('Aménagement géométrique prescrit, échantillonné aux sections existantes ; interpolation linéaire entre sections. '
+            'Aucune prédiction d’érosion, de dépôt, de stabilité ou d’habitat. Les volumes sont des estimations par '
+            'moyenne des aires aux extrémités, sur le chaînage du scénario projeté, non un bilan de terrassement 3D géoréférencé. '
+            'Les pentes locales et rugosités ne sont pas recalées automatiquement ; utiliser les lignes d’eau pour évaluer le projet.')
+
+
+def morph25_chainage(tr,geo=None,design=None):
+    ss=validate_troncon(tr['sections'])
+    if geo is not None:
+        _,_,m=geometry24_inputs(tr,geo,design)
+        return np.array([s['pk_m'] for s in m['after']]), 'PK de l’axe projeté SIG'
+    if design is not None:raise ValueError('Tracé projeté sans axe SIG.')
+    return np.array([s['pk_m'] for s in ss]), 'PK du tronçon hydraulique'
+
+
+def morph25_params(kind,center,length,height,lateral,width):
+    if kind not in ('Mouille','Radier','Banc alluvial'):raise ValueError('Type d’aménagement inconnu.')
+    center,length,height,lateral,width=map(float,(center,length,height,lateral,width))
+    if not np.isfinite([center,length,height,lateral,width]).all() or length<=0 or not 0<height<=10 or not 0<width<=1 or not 0<=lateral<=1:
+        raise ValueError('Paramètres invalides : longueur positive, amplitude 0–10 m, fractions entre 0 et 1.')
+    if lateral-width/2 < -1e-10 or lateral+width/2 > 1+1e-10:raise ValueError('L’emprise transversale doit rester dans le lit mineur.')
+    return dict(kind=kind,center=center,length=length,height=height,lateral=lateral,width=width)
+
+
+def morph25_profile(s,amplitude,lateral,width):
+    if abs(amplitude)<1e-12:return s
+    L=s.right-s.left;lo=s.left+L*(lateral-width/2);hi=s.left+L*(lateral+width/2)
+    x=np.unique(np.r_[s.x,np.linspace(lo,hi,17)])
+    if len(x)>500:raise ValueError('L’intervention dépasserait 500 points par profil. Simplifier la section avant de continuer.')
+    t=np.clip((x-lo)/(hi-lo),0.,1.);shape=np.where((x>lo)&(x<hi),np.sin(np.pi*t)**2,0.)
+    z=np.interp(x,s.x,s.z)+amplitude*shape
+    return make_profile(x,z,s.left,s.right,s.n,s.nf,s.nright,s.I,str(s.source)[:130]+' · modification V25',s.connected)
+
+
+def morph25_preview(tr,params,geo=None,design=None):
+    if not tr.get('aligned') or not str(tr.get('reference','')).strip():raise ValueError('Confirmer les repères x et z communs avant les interventions.')
+    cfg=morph25_params(**params);ss=validate_troncon(tr['sections']);pk,axis_label=morph25_chainage(tr,geo,design)
+    c,L,h,u,w=[cfg[k] for k in ('center','length','height','lateral','width')]
+    if c-L/2<pk[0]-1e-7 or c+L/2>pk[-1]+1e-7:raise ValueError('L’aménagement doit être entièrement compris entre les sections extrêmes.')
+    d=2*(pk-c)/L;weights=np.where(abs(d)<1,np.cos(np.pi*d/2)**2,0.)
+    weights[weights<=1e-8]=0.
+    if not np.any(weights>0):raise ValueError('Aucune section dans l’aménagement : ajouter des sections ou augmenter sa longueur.')
+    out=[];rows=[]
+    for item,k,weight in zip(ss,pk,weights):
+        a=item['apres'];delta=(-1 if cfg['kind']=='Mouille' else 1)*h*float(weight)
+        try:b=morph25_profile(a,delta,u,w)
+        except ValueError as exc:raise ValueError(item['section']+' : '+str(exc)) from exc
+        e=earthwork(a,b);out.append(dict(item,apres=b));rows.append({'Section':item['section'],'PK projeté (m)':float(k),'Amplitude prescrite au centre (m)':delta,'Fond précédent (m)':min(a.z),'Fond proposé (m)':min(b.z),'Déblai (m²)':e['cut'],'Remblai (m²)':e['fill']})
+    out=validate_troncon(out);tab=pd.DataFrame(rows);dx=np.diff(pk)
+    intervals=pd.DataFrame({'Amont':tab.Section.iloc[:-1].tolist(),'Aval':tab.Section.iloc[1:].tolist(),'Longueur (m)':dx})
+    for name in ('Déblai','Remblai'):
+        v=tab[name+' (m²)'].to_numpy();intervals[name+' (m³)']=dx*(v[:-1]+v[1:])/2
+    return dict(sections=out,table=tab,intervals=intervals,params=cfg,axis_label=axis_label,affected=int(np.sum(weights>1e-8)),cut=float(intervals['Déblai (m³)'].sum()),fill=float(intervals['Remblai (m³)'].sum()))
+
+
+def morph25_signature(tr,geo,design,params):
+    return hashlib.sha256(json.dumps([reach_geometry_id(tr),geo,design,params],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def morph25_fig(tr,result):
+    from plotly.subplots import make_subplots
+    tab=result['table'];fig=make_subplots(rows=2,cols=1,shared_xaxes=True,subplot_titles=['Profil longitudinal du fond minimal','Aires de modification par section'],vertical_spacing=.16)
+    for col,name,color in [('Fond précédent (m)','Projet avant intervention','#087BA5'),('Fond proposé (m)','Projet modifié','#648D3D')]:
+        fig.add_trace(go.Scatter(x=tab['PK projeté (m)'],y=tab[col],name=name,mode='lines+markers',line=dict(color=color,width=3)),row=1,col=1)
+    for col,color in [('Déblai (m²)','#087BA5'),('Remblai (m²)','#C5AB7A')]:fig.add_trace(go.Bar(x=tab['PK projeté (m)'],y=tab[col],name=col,marker_color=color),row=2,col=1)
+    fig.update_yaxes(title_text='Cote (m)',row=1,col=1);fig.update_yaxes(title_text='Aire (m²)',row=2,col=1);fig.update_xaxes(title_text=result['axis_label']+' (m)',row=2,col=1)
+    fig.update_layout(height=560,barmode='group',legend=dict(orientation='h',y=-.18),margin=dict(l=50,r=20,t=55,b=90));return fig
+
+
+def morph25_commit(state,result):
+    tr=state['troncon11'];new=validate_troncon(result['sections'])
+    # The operation preserves section identifiers, x extent and absolute vertical datum.
+    if [(s['section'],s['pk_m'],s['avant']) for s in new]!=[(s['section'],s['pk_m'],s['avant']) for s in validate_troncon(tr['sections'])]:raise ValueError('L’état initial ou le chaînage a changé.')
+    prior=state.get('morph25journal');journal=list(prior[1]) if prior and prior[0]==reach_geometry_id(tr) else []
+    if len(journal)>=50:raise ValueError('50 interventions journalisées maximum ; sauvegarder puis poursuivre dans un nouveau projet si nécessaire.')
+    after=dict(tr,sections=new)
+    entry=dict(result['params'],axe=result['axis_label'],sections=result['affected'],deblai_m3=result['cut'],remblai_m3=result['fill'])
+    state['morph25undo']=(reach_geometry_id(after),tr,prior)
+    state['troncon11']=after;state['morph25journal']=(reach_geometry_id(after),journal+[entry]);state['rev6']=int(state.get('rev6',0))+1
+    morph25_invalidate(state)
+
+
+def morph25_invalidate(state):
+    for k in ('tr11result','gvf12result','hm13result','result17','result18','result19','hyd23result','mesh24result','mesh24download','report20','zip20','morph25preview'):state.pop(k,None)
+
+
+def morph25_undo(state):
+    undo=state.get('morph25undo');tr=state.get('troncon11')
+    if not undo or not tr or undo[0]!=reach_geometry_id(tr):raise ValueError('Annulation indisponible après une autre modification du tronçon.')
+    state['troncon11']=undo[1]
+    if undo[2] is None:state.pop('morph25journal',None)
+    else:state['morph25journal']=undo[2]
+    state.pop('morph25undo',None);state['rev6']=int(state.get('rev6',0))+1;morph25_invalidate(state)
+
+
+def v25_tests():
+    checks=[]
+    def ck(n,v):checks.append({'Test':'V25 : '+n,'Réussi':bool(v)})
+    p,st=territory22_example();tr=st['troncon11'];geo=st['gis15'];cfg=morph25_params('Mouille',150,240,.3,.5,.7)
+    r=morph25_preview(tr,cfg,geo);ck('déblai positif seul',r['cut']>0 and r['fill']<1e-9);ck('sections réellement modifiées',r['affected']>=2 and any(a['apres']!=b['apres'] for a,b in zip(tr['sections'],r['sections'])));ck('état initial intact',all(a['avant']==b['avant'] for a,b in zip(tr['sections'],r['sections'])));ck('extrémités intactes',r['sections'][0]==tr['sections'][0] and r['sections'][-1]==tr['sections'][-1]);ck('berges et emprises conservées',all(np.allclose(np.interp([a['apres'].left,a['apres'].right],a['apres'].x,a['apres'].z),np.interp([b['apres'].left,b['apres'].right],b['apres'].x,b['apres'].z)) and a['apres'].x[0]==b['apres'].x[0] and a['apres'].x[-1]==b['apres'].x[-1] for a,b in zip(tr['sections'],r['sections'])));ck('radier remblai seul',morph25_preview(tr,dict(cfg,kind='Radier',height=.2),geo)['fill']>0);ck('banc latéral remblai',morph25_preview(tr,dict(cfg,kind='Banc alluvial',lateral=.2,width=.35,height=.2),geo)['fill']>0)
+    for name,bad in [('hors tronçon',dict(cfg,center=0)),('intervention non échantillonnée',dict(cfg,center=25,length=5)),('emprise latérale invalide',dict(cfg,lateral=.1,width=.9))]:
+        try:morph25_preview(tr,bad,geo);ck(name,False)
+        except ValueError:ck(name,True)
+    try:morph25_preview(dict(tr,aligned=False),cfg,geo);ck('repères obligatoires',False)
+    except ValueError:ck('repères obligatoires',True)
+    st['rev6']=0;st['mesh24result']='ancien';morph25_commit(st,r);ck('application conservant le repère',st['troncon11']['aligned'] and st['troncon11']['sections']==r['sections']);ck('invalidation 3D', 'mesh24result' not in st);ck('journal et sauvegarde',read_workspace(workspace_bytes(p,st))[1]['morph25journal']==st['morph25journal']);meshes,_=build24(st['troncon11'],geo,resolution=40);ck('maillage projet actualisé',all(len(m['faces'])>0 for m in meshes));morph25_undo(st);ck('annulation restaure le tronçon',st['troncon11']==tr)
+    return pd.DataFrame(checks)
+
+
+def all_tests25():return pd.concat([all_tests24(),v25_tests()],ignore_index=True)
