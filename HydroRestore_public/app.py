@@ -3,7 +3,7 @@ from hydrorestore_core import *
 NAV16=[
  ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Cartographie V15','Cartographie SIG','map',False)]),
  ('Restauration','edit',[('Éditeur de restauration','Atelier de restauration','edit',True)]),
- ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
+ ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
 
@@ -85,10 +85,13 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V16.0</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V17.0</span></div>',unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
     def go_to(target):st.session_state.hr_page=target
     page=st.session_state.hr_page
+    if page!='Hydraulique V17':
+        for k in list(st.session_state.keys()):
+            if k.startswith('baseline17'):st.session_state.pop(k,None)
     if page!='Hydromorphologie V13':
         for k in list(st.session_state.keys()):
             if k.startswith('hm14base'):st.session_state.pop(k,None)
@@ -209,6 +212,8 @@ def workspace():
         gis_page(st,p,rev)
     elif page=='Hydromorphologie V13':
         hm_page(st,p,rev)
+    elif page=='Hydraulique V17':
+        advanced_page17(st,p,rev)
     elif page=='Lignes eau V12':
         gvf_page(st,p,rev)
     elif page=='Hydrologie':
@@ -327,7 +332,7 @@ def workspace():
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -362,6 +367,7 @@ def workspace():
         quality_page14(st,p)
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V17 :** module indépendant de pas standards avec alpha variable, rugosités par zone, apports, courbe de tarage et calage exploratoire. '+LIMITS17)
         st.markdown('**V16 :** navigation en cinq espaces, modes débutant/expert, assistant de création, annulation/rétablissement dans l’atelier, contrôle CSV, progression des calculs et exports principaux à la demande. Les profils du projet courant et ceux du tronçon restent des objets distincts ; les transferts passent par l’atelier.')
         st.markdown('**V15 :** cartographie WGS84, axe GeoJSON/KML/CSV, calcul du chaînage par projection locale, export SIG. '+GIS_LIMITS+' [IGN Géoplateforme](https://data.geopf.fr/) · [Plotly MapLibre](https://plotly.com/python/mapbox-layers/).')
         st.markdown('**V14 :** contrôle qualité, traçabilité, conservation des réglages aval et hydromorphologiques validés dans le JSON, rapport longitudinal et contrôles CSV. Les résultats restent à recalculer après réouverture.')
@@ -377,8 +383,105 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests16();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests17();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
+
+
+def table17(text,columns,maxrows=100):
+    if not text.strip():return pd.DataFrame(columns=columns)
+    d=pd.read_csv(io.StringIO(text),sep=';')
+    if list(d.columns)!=columns or len(d)>maxrows:raise ValueError('Colonnes attendues : '+ ';'.join(columns))
+    return d
+
+
+def advanced_page17(st,p,rev):
+    st.header('Hydraulique avancée · V17')
+    st.caption('Pas standards avec énergie cinétique pondérée, débit variable et conditions aval personnalisables.')
+    state=st.session_state
+    if 'troncon11' not in state:state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True)
+    data=state.troncon11;ss=validate_troncon(data['sections']);gid=reach_geometry_id(data);key=gid[:12]+str(rev)
+    st.caption('Source : '+data['source']+' · Référentiel : '+data['reference'])
+    if st.button('Configurer le tronçon',key='open17'):
+        state.hr_page='Tronçon V11';st.rerun()
+    if not data.get('aligned') or not str(data.get('reference','')).strip():st.warning('Confirmer le référentiel vertical commun dans Tronçon fluvial.');return
+    a,b=ss[-1]['avant'],ss[-1]['apres'];lo=max(min(a.z),min(b.z));hi=min(a.z[0],a.z[-1],b.z[0],b.z[-1]);suggest=(lo+hi)/2
+    if data['source']=='Tronçon fictif de démonstration' and lo<101.7<hi:suggest=101.7
+    saved=state.get('config17saved');cfg=saved[1] if saved and saved[0]==gid else config17(ss,{'mode':'cote','stage':suggest})
+    # Keep a stable editor baseline within one page visit; avoid applying dynamic-row edits twice.
+    baseline_key='baseline17'+key
+    if baseline_key not in state:state[baseline_key]=cfg
+    cfg=state[baseline_key]
+    ratings=pd.DataFrame(cfg['rating'] or [(max(.01,p['Q']/2),suggest-.1),(p['Q']*2,suggest+.2)],columns=['Q','cote'])
+    inflows=pd.DataFrame([{'section':i['section'],'Q_apport':cfg['inflows'].get(i['section'],(0.,suggest,0.))[0],'charge_apport':cfg['inflows'].get(i['section'],(0.,suggest,0.))[1],'perte_melange':cfg['inflows'].get(i['section'],(0.,suggest,0.))[2]} for i in ss[1:]])
+    zones=pd.DataFrame([{'section':k.rsplit('|',1)[0],'scenario':k.rsplit('|',1)[1],'x_debut':a,'x_fin':b,'n':n} for k,v in cfg['zones'].items() for a,b,n in v],columns=['section','scenario','x_debut','x_fin','n']).astype({'section':'string','scenario':'string','x_debut':'float64','x_fin':'float64','n':'float64'})
+    with st.form('form17'+key):
+        st.subheader('Conditions aux limites et énergie')
+        labels={'cote':'Cote aval commune','normal':'Hauteur normale aval','tarage':'Courbe de tarage Q/cote'};m=st.selectbox('Condition aval',list(labels),index=list(labels).index(cfg['mode']),format_func=labels.get)
+        cols=st.columns(3);h=cols[0].number_input('Cote aval (m) · mode cote',value=float(cfg['stage']),format='%.3f');cc=cols[1].number_input('Contraction',0.,1.,float(cfg['cc']),step=.05);ce=cols[2].number_input('Expansion',0.,1.,float(cfg['ce']),step=.05)
+        weighted=st.checkbox('Calculer le coefficient de Coriolis alpha',value=cfg['weighted']);factor=st.number_input('Multiplicateur commun de Manning',.2,3.,float(cfg['factor']),step=.05)
+        st.caption('Q amont = débit global de la barre latérale. Pour comparer les scénarios, les apports et la condition aval sont communs.')
+        qs=st.text_input('Débits amont supplémentaires (m³/s), séparés par des ;',value='',help='Optionnel, au maximum quatre valeurs en plus du débit global.')
+        with st.expander('Courbe de tarage aval'):
+            st.caption('Q en m³/s, cote absolue en m. Interpolation linéaire uniquement dans le domaine renseigné. Les valeurs d’exemple sont fictives et non mesurées.')
+            rt=st.data_editor(ratings,num_rows='dynamic',key='rating17'+key,hide_index=True,width='stretch')
+        with st.expander('Apports latéraux par bief'):
+            st.caption('Chaque ligne représente le bief qui se termine à la section indiquée. Q_apport en m³/s, charge_apport = charge totale de l’apport dans le référentiel commun (m), perte_melange en m. Valeurs nulles pour aucun apport. Pas de prélèvement.')
+            it=st.data_editor(inflows,disabled=['section'],key='in17'+key,hide_index=True,width='stretch')
+        with st.expander('Zones de rugosité personnalisées'):
+            st.caption('Ajouter des lignes : nom de section, avant/apres, bornes x en m et Manning n. Les zones ne doivent pas se chevaucher ; ailleurs, les rugosités du profil sont conservées. Les zones personnalisées sont propres au solveur V17.')
+            st.dataframe(pd.DataFrame([{'section':i['section'],'scenario':w,'x min':i[w].x[0],'x max':i[w].x[-1]} for i in ss for w in ('avant','apres')]),hide_index=True,width='stretch')
+            zt=st.data_editor(zones,num_rows='dynamic',key='zones17'+key,hide_index=True,width='stretch',column_config={'section':st.column_config.SelectboxColumn(options=[i['section'] for i in ss]),'scenario':st.column_config.SelectboxColumn(options=['avant','apres']),'x_debut':st.column_config.NumberColumn(),'x_fin':st.column_config.NumberColumn(),'n':st.column_config.NumberColumn(format='%.3f')})
+        submit=st.form_submit_button('Calculer les lignes d’eau avancées',type='primary')
+    if submit:
+        state.pop('result17',None)
+        try:
+            zz={}
+            for i in zt.itertuples(index=False):zz.setdefault(str(i.section)+'|'+str(i.scenario),[]).append([float(i.x_debut),float(i.x_fin),float(i.n)])
+            extra=[float(v.strip().replace(',','.')) for v in qs.split(';') if v.strip()];flows=list(dict.fromkeys([float(p['Q'])]+extra))
+            if len(flows)>5 or not np.isfinite(flows).all() or any(not .01<=v<=10000 for v in flows):raise ValueError('1 à 5 débits entre 0,01 et 10 000 m³/s.')
+            new=config17(ss,dict(mode=m,stage=h,cc=cc,ce=ce,weighted=weighted,factor=factor,rating=rt[['Q','cote']].astype(float).values.tolist() if m=='tarage' else [],inflows={i.section:(i.Q_apport,i.charge_apport,i.perte_melange) for i in it.itertuples(index=False)},zones=zz))
+            # Bound cost of the new experimental module on shared hosting.
+            if sum(len(i[w].x) for i in ss for w in ('avant','apres'))*len(flows)>6000:raise ValueError('Étude trop volumineuse : réduire le nombre de points ou de débits pour V17.')
+            progress=st.progress(0);out=[]
+            for j,q in enumerate(flows):
+                out.append(compare17(data,q,new).assign(Q_amont=q));progress.progress((j+1)/len(flows))
+            state['config17saved']=(gid,new);state['result17']=(signature17(data,p,new),new,pd.concat(out,ignore_index=True));cfg=new
+        except (ValueError,TypeError,KeyError,OverflowError) as e:st.error(str(e))
+    result=state.get('result17')
+    if not result or result[0]!=signature17(data,p,result[1]):st.info('Lancer le calcul avec les paramètres actuels.');return
+    rows=result[2];cfg=result[1];st.caption('Résultats des derniers réglages validés ; toute modification du formulaire doit être recalculée.')
+    q=st.selectbox('Débit amont à afficher',list(rows.Q_amont.unique()),key='qshow17'+key);r=rows[rows.Q_amont==q];valid=r['État']=='OK';c=st.columns(3);c[0].metric('Sections résolues',f'{valid.sum()}/{len(r)}');c[1].metric('Alpha maximal',f'{r.Alpha.max():.3f}' if valid.any() else '—');c[2].metric('Débit aval (m³/s)',f'{r["Débit (m³/s)"].max():.2f}')
+    if not valid.all():st.warning('Solution partielle : les sections non résolues sont signalées ; aucune interpolation à travers ces échecs.')
+    st.plotly_chart(gvf_figure(r),width='stretch');fig=make_subplots(rows=2,cols=2,subplot_titles=['Coefficient alpha','Débit','Froude global','Vitesse moyenne'])
+    for name,color in COLORS.items():
+        v=r[r['Scénario']==name]
+        for j,k in enumerate(['Alpha','Débit (m³/s)','Froude global','Vitesse (m/s)']):fig.add_scatter(x=v['PK (m)'],y=v[k],name=name,legendgroup=name,showlegend=j==0,line=dict(color=color),mode='lines+markers',row=j//2+1,col=j%2+1)
+    fig.update_xaxes(title_text='PK (m)');fig.update_layout(height=490);st.plotly_chart(fig,width='stretch')
+    st.dataframe(r.round(6),hide_index=True,width='stretch');st.download_button('Exporter les résultats V17 (CSV)',rows.to_csv(index=False,sep=';'),'hydraulique_v17.csv',on_click='ignore');st.download_button('Exporter les hypothèses V17',json.dumps(cfg,ensure_ascii=False,indent=2),'hypotheses_v17.json',on_click='ignore')
+    with st.expander('Sensibilité à l’espacement des sections'):
+        w=st.radio('Scénario',['avant','apres'],format_func=str.capitalize,key='convw17')
+        if st.button('Comparer avec un maillage espacé',key='conv17'):
+            try:
+                c=convergence17(data,q,cfg,w);st.dataframe(c.round(5),hide_index=True);st.caption('Retrait d’une section sur deux : indicateur de sensibilité, pas une preuve de convergence vers la solution exacte.')
+            except ValueError as e:st.warning(str(e))
+    with st.expander('Calage longitudinal exploratoire'):
+        st.caption('CSV : section;cote;usage. Au moins deux sections de calage et une de contrôle spatial, toutes au débit affiché. La cote aval doit être indépendante des observations utilisées pour le calage. Le contrôle spatial ne constitue pas une validation indépendante sur un autre débit.')
+        st.download_button('Modèle CSV (cotes fictives)',f'section;cote;usage\n{ss[0]["section"]};{suggest+.2};calage\n{ss[1]["section"]};{suggest+.1};calage\n{ss[min(2,len(ss)-1)]["section"]};{suggest};controle\n','modele_calage_v17.csv',on_click='ignore')
+        f=guarded_upload16(st,'Mesures longitudinales',type='csv',key='calfile17');w=st.radio('Scénario à caler',['avant','apres'],key='calw17');bounds=st.slider('Plage du facteur',.2,3.,(.7,1.3),step=.05,key='calbounds17');steps=st.slider('Nombre de facteurs testés',3,15,7,key='calsteps17')
+        if st.button('Caler Manning',disabled=f is None,key='calrun17'):
+            try:
+                if sum(len(i[w].x) for i in ss)*steps>6000:raise ValueError('Réduire le nombre de points ou de facteurs.')
+                obs=pd.read_csv(f,sep=None,engine='python');fac,d,scores=calibrate17(data,q,cfg,w,obs,*bounds,steps);st.metric('Facteur retenu sur la grille',f'{fac:.3f}');st.dataframe(d,hide_index=True);st.dataframe(scores,hide_index=True)
+                for name,g in d.groupby('usage'):
+                    e=g.residu.dropna();st.write(f'{name} : {len(e)}/{len(g)} comparables ; RMSE = {np.sqrt(np.mean(e**2)):.4f} m' if len(e) else f'{name} : aucune mesure comparable.')
+                st.caption('Pour appliquer le facteur, le reporter dans le formulaire principal et recalculer. Aucun changement automatique des profils.')
+            except (ValueError,TypeError,KeyError) as e:st.error(str(e))
+    st.warning(LIMITS17)
+    with st.expander('Méthode et hypothèses'):
+        st.latex(r'\alpha=\frac{\sum_i A_i V_i^3}{A V^3},\quad H=z_{eau}+\alpha V^2/(2g)')
+        st.latex(r'Q_d=Q_u+Q_l,\quad Q_dH_d=Q_uH_u+Q_lH_l-\bar Q(h_f+h_t+h_m)')
+        st.markdown('Le second bilan est une approximation propre à HydroRestore pour les apports répartis. [USACE — subdivision des sections](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.1/theoretical-basis-for-one-dimensional-and-two-dimensional-hydrodynamic-calculations/1d-steady-flow-water-surface-profiles/cross-section-subdivision-for-conveyance-calculations).')
+
 
 if __name__=='__main__':
     workspace()

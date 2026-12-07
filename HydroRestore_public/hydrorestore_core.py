@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '16.0'
+VERSION = '17.0'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -891,6 +891,8 @@ def workspace_bytes(p,state):
     if state.get('gis15') is not None and state.get('troncon11') is not None:
         try:archive['sig15']=gis_validate(state['gis15'],state['troncon11']['sections'])
         except (ValueError,TypeError,KeyError):pass
+    v17=state.get('config17saved');tr=state.get('troncon11')
+    if v17 and tr and v17[0]==reach_geometry_id(tr):archive['hydraulique17']=v17[1]
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -916,6 +918,9 @@ def read_workspace(raw):
     if 'sig15' in data:
         if 'troncon11' not in state:raise ValueError('Cartographie sans tronçon.')
         state['gis15']=gis_validate(data['sig15'],state['troncon11']['sections'])
+    if 'hydraulique17' in data:
+        if 'troncon11' not in state:raise ValueError('Réglages V17 sans tronçon.')
+        tr=state['troncon11'];state['config17saved']=(reach_geometry_id(tr),config17(tr['sections'],data['hydraulique17']))
     return p,state
 
 
@@ -1628,7 +1633,10 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
                 results,count=gis_results(state['gis15'],p,state)
                 if count:z.writestr('sig/resultats.geojson',results)
             except (ValueError,TypeError,KeyError):pass
-        z.writestr('LIRE.txt','HydroRestore V15 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        advanced=state.get('result17');tr=state.get('troncon11')
+        if advanced and tr and advanced[0]==signature17(tr,p,advanced[1]):
+            z.writestr('hydraulique_v17/lignes_eau.csv',advanced[2].to_csv(index=False,sep=';'));z.writestr('hydraulique_v17/hypotheses.json',json.dumps(advanced[1],ensure_ascii=False,indent=2));z.writestr('hydraulique_v17/LIRE.txt',LIMITS17)
+        z.writestr('LIRE.txt','HydroRestore V17 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -3000,3 +3008,229 @@ def v16_tests():
     prog=[];check('progression Monte-Carlo',monte_carlo(p,3,progress=prog.append).equals(monte_carlo(p,3)) and prog[-1]==1)
     return pd.DataFrame(rows)
 
+
+# --- V17 : pas standards avancés (module indépendant du solveur historique) ---
+LIMITS17 = ('Calcul exploratoire 1D permanent fluvial. Le coefficient alpha est calculé par panneau. '
+    'Les apports latéraux sont répartis sur le bief et décrits par leur charge totale imposée ; '
+    'bilan de puissance mécanique approché avec débit moyen pour les pertes. Pas de résolution de la quantité de mouvement '
+    'au confluent, de ressaut, d’ouvrage ni de crue transitoire. Le Froude global et la dérivée de charge sont des filtres, '
+    'pas une preuve de régime dans chaque panneau. Les résultats V17 ne remplacent pas automatiquement ceux des modules V12/V13.')
+
+
+def zones17(s,zones=()):
+    """Zones disjointes (x début, x fin, Manning), remplaçant les n locaux."""
+    zones=tuple(sorted(tuple(map(float,z)) for z in zones))
+    if len(zones)>20:raise ValueError('20 zones personnalisées maximum par profil.')
+    last=s.x[0]
+    for a,b,n in zones:
+        if not np.isfinite([a,b,n]).all() or not last<=a<b<=s.x[-1] or not .01<=n<=.3:
+            raise ValueError('Zones disjointes, contenues dans le profil ; Manning entre 0,01 et 0,30.')
+        last=b
+    return zones
+
+
+@lru_cache(maxsize=256)
+def panels17(s,zones):
+    zones=zones17(s,zones)
+    if not zones:return s,tuple(v for group in panel_indices(s) for v in group)
+    x=np.unique(np.r_[s.x,[v for a,b,n in zones for v in (a,b)]])
+    z=np.interp(x,s.x,s.z);s=replace(s,x=tuple(x),z=tuple(z))
+    out=[]
+    for group in panel_indices(s):
+        for i,j,n in group:
+            cuts=sorted({i,j}|{int(np.searchsorted(x,v)) for a,b,_ in zones for v in (a,b) if x[i]<v<x[j]})
+            for k,l in zip(cuts,cuts[1:]):
+                mid=(x[k]+x[l])/2
+                nn=next((v for a,b,v in zones if a<=mid<b),n)
+                out.append((k,l,nn))
+    return s,tuple(out)
+
+
+def state17(s,h,Q,zones=(),factor=1.,weighted=True):
+    low,high,_,_=topo_levels(s)
+    if not np.isfinite([h,Q,factor]).all() or not low<h<high or Q<=0 or factor<=0:raise ValueError('Cote, débit ou facteur hors domaine.')
+    geom,panels=panels17(s,tuple(zones));a,p,t=segment_geometry(geom,h)
+    parts=[]
+    for i,j,n in panels:
+        A,P,T=float(a[i:j].sum()),float(p[i:j].sum()),float(t[i:j].sum())
+        if A>0 and P>0:parts.append((A,T,A*(A/P)**(2/3)/(n*factor)))
+    A,T,K=map(sum,zip(*parts)) if parts else (0.,0.,0.)
+    if min(A,T,K)<=1e-14:raise ValueError('Section active insuffisante.')
+    V=Q/A; flows=[Q*k/K for _,_,k in parts]
+    alpha=max(1.,sum(q**3/a**2 for q,(a,t,k) in zip(flows,parts))/(Q*V**2)) if weighted else 1.
+    vh=alpha*V**2/(2*G);sf=(Q/K)**2;fr=V/np.sqrt(G*A/T)
+    if not np.isfinite([alpha,vh,sf,fr]).all():raise ValueError('État non fini.')
+    return dict(h=float(h),Q=float(Q),depth=h-low,A=A,T=T,K=K,V=V,alpha=alpha,vh=vh,sf=sf,fr=fr,E=h+vh,mass=sum(flows)-Q)
+
+
+def roots17(s,fun,accept):
+    low,high,_,_=topo_levels(s);levels=np.unique(np.r_[low,np.asarray(s.z)[(np.asarray(s.z)>low)&(np.asarray(s.z)<high)],high]);roots=[]
+    def f(h):
+        try:return float(fun(float(h)))
+        except (ValueError,OverflowError,ZeroDivisionError):return np.nan
+    def add(h):
+        if np.isfinite(f(h)) and abs(f(h))<1e-6 and accept(float(h)):roots.append(float(h))
+    for h in levels[1:-1]:add(h)
+    for a,b in zip(levels,levels[1:]):
+        lo=np.nextafter(a,b);hi=np.nextafter(b,a)
+        if hi<=lo:continue
+        xs=np.unique(np.r_[np.linspace(lo,hi,13),a+(b-a)*np.array([.00001,.001,.01,.99,.999,.99999])]);ys=[f(h) for h in xs]
+        for x,y in zip(xs,ys):
+            if np.isfinite(y) and abs(y)<1e-9:add(x)
+        for l,r,fl,fr in zip(xs,xs[1:],ys,ys[1:]):
+            if not np.isfinite([fl,fr]).all() or fl==0 or fr==0 or np.sign(fl)==np.sign(fr):continue
+            try:add(brentq(f,l,r,xtol=1e-11))
+            except (ValueError,RuntimeError):pass
+    unique=[]
+    for h in sorted(roots):
+        if not unique or abs(h-unique[-1])>1e-6:unique.append(h)
+    if len(unique)!=1:raise ValueError('Aucune solution admissible détectée.' if not unique else 'Plusieurs solutions admissibles : résultat ambigu.')
+    return unique[0]
+
+
+def subcritical17(s,r,zones,factor,weighted):
+    if r['fr']>=.98:return False
+    h=r['h'];geom,_=panels17(s,tuple(zones));levels=np.unique(geom.z)
+    # At exact geometry events use right and left derivatives separately; no derivative across a jump.
+    step=max(1e-7,1e-5*r['depth']);slopes=[]
+    for sign in (-1,1):
+        dist=(levels-h)*sign;dist=dist[dist>1e-9]
+        if not len(dist):continue
+        d=min(step,float(dist.min())/4)
+        try:
+            v1=state17(s,h+sign*d,r['Q'],zones,factor,weighted);v2=state17(s,h+sign*d/2,r['Q'],zones,factor,weighted)
+            slopes.append((v1['E']-v2['E'])/(sign*d/2))
+        except ValueError:return False
+    return bool(slopes and min(slopes)>0.02)
+
+
+def rating17(points,Q):
+    a=np.asarray(points,float)
+    if a.ndim!=2 or a.shape[1]!=2 or not 2<=len(a)<=100 or not np.isfinite(a).all() or (a[:,0]<=0).any() or (np.diff(a[:,0])<=0).any() or (np.diff(a[:,1])<0).any():
+        raise ValueError('Tarage : 2 à 100 couples Q,cote, Q positifs croissants et cotes non décroissantes.')
+    if not a[0,0]<=Q<=a[-1,0]:raise ValueError('Débit aval hors courbe de tarage : extrapolation interdite.')
+    return float(np.interp(Q,a[:,0],a[:,1]))
+
+
+def balance17(up,down,L,cc,ce,inflow_head=None,mix=0.):
+    qu,qd=up['Q'],down['Q'];ql=qd-qu;qm=(qu+qd)/2
+    if ql < -1e-8:raise ValueError('Les prélèvements ne sont pas pris en charge dans V17.')
+    hf,ht=gvf_losses(up,down,L,cc,ce)
+    if ql>1e-8 and (inflow_head is None or not np.isfinite(inflow_head)):raise ValueError('Charge totale de l’apport requise.')
+    if ql<=1e-8:ql=0.;mix=0.
+    # Divide energy flux balance by mean discharge, using the downstream energy as datum.
+    res=(qu*((up['h']-down['h'])+(up['vh']-down['vh']))+(ql*(inflow_head-down['E']) if ql else 0.))/qm-hf-ht-mix
+    return res,hf,ht,mix
+
+
+def config17(sections,settings):
+    ss=validate_troncon(sections);names=[x['section'] for x in ss]
+    mode=settings.get('mode','normal');cc=float(settings.get('cc',.1));ce=float(settings.get('ce',.3))
+    if mode not in ('normal','cote','tarage') or not (0<=cc<=1 and 0<=ce<=1):raise ValueError('Condition aval ou coefficients invalides.')
+    stage=float(settings.get('stage',0.));factor=float(settings.get('factor',1.))
+    if not np.isfinite([stage,factor]).all() or not .2<=factor<=3:raise ValueError('Cote ou multiplicateur de Manning invalide.')
+    inflows=settings.get('inflows',{});out={}
+    if set(inflows)-set(names[1:]):raise ValueError('Un apport est associé à une section aval inconnue.')
+    for name,value in inflows.items():
+        q,h,m=map(float,value)
+        if not np.isfinite([q,h,m]).all() or q<0 or m<0 or m>10:raise ValueError('Apport ou perte de mélange invalide.')
+        out[name]=(q,h,m)
+    zones=settings.get('zones',{});zz={}
+    for key,v in zones.items():
+        name,which=key.rsplit('|',1)
+        if name not in names or which not in ('avant','apres'):raise ValueError('Zone de rugosité sans section correspondante.')
+        zz[key]=zones17(ss[names.index(name)][which],v)
+    rating=settings.get('rating',[])
+    if mode=='tarage':rating17(rating,float(rating[0][0]) if rating else 0.)
+    return dict(mode=mode,cc=cc,ce=ce,stage=stage,factor=factor,weighted=bool(settings.get('weighted',True)),inflows=out,zones=zz,rating=rating)
+
+
+def profile17(sections,which,Q,settings):
+    ss=validate_troncon(sections);cfg=config17(ss,settings);factor=cfg['factor'];weighted=cfg['weighted'];qs=[];q=float(Q)
+    if not np.isfinite(q) or q<=0:raise ValueError('Débit amont strictement positif.')
+    for item in ss:
+        q+=cfg['inflows'].get(item['section'],(0.,0.,0.))[0];qs.append(q)
+    rows=[];down=None;nextitem=None
+    fields=GVF_FIELDS+['Alpha','Débit (m³/s)','Apport amont (m³/s)','Perte mélange vers aval (m)','Résidu débit panneaux (m³/s)']
+    for i in reversed(range(len(ss))):
+        item=ss[i];s=item[which];name=item['section'];q=qs[i];zones=cfg['zones'].get(name+'|'+which,());row={'Section':name,'PK (m)':item['pk_m'],'Scénario':'Avant' if which=='avant' else 'Après','Fond min. (m)':min(s.z),'État':'OK',**{k:np.nan for k in fields}}
+        row['Débit (m³/s)']=q;row['Apport amont (m³/s)']=cfg['inflows'].get(name,(0,0,0))[0]
+        def at(h):return state17(s,h,q,zones,factor,weighted)
+        def admissible(h):
+            try:return subcritical17(s,at(h),zones,factor,weighted)
+            except ValueError:return False
+        try:
+            if i==len(ss)-1:
+                h=roots17(panels17(s,tuple(zones))[0],lambda h:at(h)['K']*np.sqrt(s.I)-q,admissible) if cfg['mode']=='normal' else (rating17(cfg['rating'],q) if cfg['mode']=='tarage' else cfg['stage'])
+                r=at(h)
+                if not admissible(h):raise ValueError('Condition aval critique ou non admissible.')
+                hf=ht=res=mix=np.nan
+            else:
+                if down is None:raise ValueError('Non calculé : échec aval.')
+                L=nextitem['pk_m']-item['pk_m'];_,head,mix=cfg['inflows'].get(nextitem['section'],(0.,0.,0.))
+                def bal(h):return balance17(at(h),down,L,cfg['cc'],cfg['ce'],head,mix)
+                h=roots17(panels17(s,tuple(zones))[0],lambda h:bal(h)[0],admissible);r=at(h);res,hf,ht,mix=bal(h)
+            row.update(dict(zip(GVF_FIELDS,[r['h'],r['depth'],r['E'],r['V'],r['A'],r['T'],r['fr'],r['sf'],hf,ht,res])))
+            row.update({'Alpha':r['alpha'],'Perte mélange vers aval (m)':mix,'Résidu débit panneaux (m³/s)':r['mass']});down=r
+        except (ValueError,TypeError) as e:row['État']=str(e);down=None
+        rows.append(row);nextitem=item
+    return pd.DataFrame(rows[::-1])
+
+
+def compare17(data,Q,settings):
+    if not data.get('aligned') or not str(data.get('reference','')).strip():raise ValueError('Confirmer le référentiel vertical commun dans Tronçon fluvial.')
+    return pd.concat([profile17(data['sections'],w,Q,settings) for w in ('avant','apres')],ignore_index=True)
+
+
+def signature17(data,p,cfg):
+    return hashlib.sha256(json.dumps([troncon_signature(data,p),cfg],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def convergence17(data,Q,cfg,which):
+    ss=validate_troncon(data['sections'])
+    if len(ss)<4:raise ValueError('Au moins quatre sections nécessaires.')
+    if any(v[0]>0 for v in cfg['inflows'].values()):raise ValueError('Test de retrait de sections limité au débit constant.')
+    coarse=ss[::2];coarse=coarse if coarse[-1]==ss[-1] else coarse+[ss[-1]]
+    names={x['section'] for x in coarse};cfg2={**cfg,'inflows':{},'zones':{k:v for k,v in cfg['zones'].items() if k.rsplit('|',1)[0] in names}}
+    a=profile17(ss,which,Q,cfg).set_index('Section');b=profile17(coarse,which,Q,cfg2).set_index('Section')
+    f=pd.DataFrame({'PK (m)':b['PK (m)'],'Complet (m)':a.loc[b.index,'Cote eau (m)'],'Espacé (m)':b['Cote eau (m)']});f['Écart (m)']=f['Espacé (m)']-f['Complet (m)'];return f.reset_index()
+
+
+def calibrate17(data,Q,cfg,which,obs,lo=.7,hi=1.3,steps=7):
+    # Fit one common roughness multiplier on known sections, hold out other locations.
+    d=obs[['section','cote','usage']].copy();d['cote']=pd.to_numeric(d.cote,errors='raise');names={i['section'] for i in data['sections']}
+    if len(d)<3 or len(d)>30 or d.section.duplicated().any() or not set(d.section)<=names or not set(d.usage)<= {'calage','controle'} or sum(d.usage=='calage')<2 or sum(d.usage=='controle')<1 or not np.isfinite(d.cote).all():raise ValueError('Mesures uniques par section : ≥2 calage, ≥1 controle, cotes finies.')
+    if not .2<=lo<hi<=3 or not 3<=steps<=15:raise ValueError('Grille de multiplicateurs invalide.')
+    def prediction(f):
+        a=profile17(data['sections'],which,Q,{**cfg,'factor':float(f)}).set_index('Section');return d.section.map(a['Cote eau (m)']).to_numpy(float)
+    fit=d.usage.to_numpy()=='calage';scores=[];preds=[]
+    for f in np.linspace(lo,hi,steps):
+        pred=prediction(f);preds.append(pred);scores.append(float(np.sqrt(np.mean((pred[fit]-d.cote.to_numpy()[fit])**2))) if np.isfinite(pred[fit]).all() else np.inf)
+    if not np.isfinite(scores).any():raise ValueError('Aucun facteur ne résout toutes les sections de calage.')
+    i=int(np.argmin(scores));d['calcul']=preds[i];d['residu']=d.calcul-d.cote
+    return float(np.linspace(lo,hi,steps)[i]),d,pd.DataFrame({'facteur':np.linspace(lo,hi,steps),'RMSE calage (m)':np.where(np.isfinite(scores),scores,np.nan)})
+
+
+def v17_tests():
+    rows=[]
+    def check(n,v):rows.append({'Test':'V17 : '+n,'Réussi':bool(v)})
+    s=default_profile(True);h=2.2;Q=20.;a=state17(s,h,Q);b=gvf_state(s,h,Q);u=state17(s,h,Q,weighted=False)
+    check('alpha >= 1',a['alpha']>=1);check('alpha composé > 1',a['alpha']>1.01);check('alpha 1 reproduit V12',np.isclose(u['E'],b['E']) and np.isclose(u['sf'],b['sf']));check('somme des débits',abs(a['mass'])<1e-10)
+    x=state17(s,h,Q,((s.left,s.right,.06),));check('rugosité personnalisée',x['K']<a['K'] and np.isclose(x['A'],a['A']));check('facteur de rugosité',np.isclose(state17(s,h,Q,factor=1.2)['sf'],a['sf']*1.2**2))
+    check('tarage interpolé',rating17([(10,100),(30,102)],20)==101)
+    try:rating17([(10,100),(30,102)],40);check('tarage sans extrapolation',False)
+    except ValueError:check('tarage sans extrapolation',True)
+    try:zones17(s,[(s.left,0,.03),(-1,s.right,.04)]);check('zones chevauchantes refusées',False)
+    except ValueError:check('zones chevauchantes refusées',True)
+    data={'sections':demo_troncon(),'aligned':True,'reference':'fictif','source':'test'};cfg=config17(data['sections'],{'mode':'cote','stage':101.7});r=compare17(data,20,cfg)
+    check('démonstration complète',len(r)==10 and (r['État']=='OK').all());check('résidu énergie',r['Résidu énergie (m)'].abs().max()<1e-6);check('condition commune aval',np.allclose(r.groupby('Scénario')['Cote eau (m)'].last(),101.7))
+    old=gvf_profile(data['sections'],'avant',20,'cote',101.7);new=profile17(data['sections'],'avant',20,{**cfg,'weighted':False});check('régression V12 sans alpha',np.allclose(old['Cote eau (m)'],new['Cote eau (m)'],atol=1e-6))
+    rt=profile17(data['sections'],'avant',20,{**cfg,'mode':'tarage','rating':[(10,101.5),(30,101.9)]});check('condition tarage',np.allclose(rt['Cote eau (m)'],new['Cote eau (m)'],atol=.1) and np.isclose(rt['Cote eau (m)'].iloc[-1],101.7))
+    inf={**cfg,'inflows':{'P03':(2.,101.85,.01)}};v=profile17(data['sections'],'avant',20,inf);check('débits cumulés',np.allclose(v['Débit (m³/s)'],[20,20,22,22,22]));check('apport bilan énergétique',v['État'].eq('OK').all() and v['Résidu énergie (m)'].abs().max()<1e-6)
+    conv=convergence17(data,20,cfg,'avant');check('comparaison maillage espacé',len(conv)==3 and np.isclose(conv['Écart (m)'].iloc[-1],0))
+    obs=profile17(data['sections'],'avant',20,{**cfg,'factor':1.2});df=pd.DataFrame({'section':obs.Section[:3],'cote':obs['Cote eau (m)'][:3],'usage':['calage','calage','controle']});f,d,_=calibrate17(data,20,cfg,'avant',df,.8,1.2,3);check('calage synthétique',np.isclose(f,1.2) and d.residu.abs().max()<1e-6)
+    return pd.DataFrame(rows)
+
+
+def all_tests17():
+    return pd.concat([all_tests16(),v17_tests()],ignore_index=True)
