@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '7.0'
+VERSION = '8.0'
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
 LIMITS = ('Modèle 1D permanent et uniforme, non calibré. Pas de remous, de propagation de crue, '
           'de transport solide calculé ni de diagnostic biologique. Les profils de démonstration sont fictifs. '
@@ -1082,6 +1082,74 @@ def v7_tests():
     return pd.DataFrame(rows)
 
 
+# --- V8 : paramètres globaux du projet ---
+def set_project_parameter(project, field, value):
+    """Point unique de mise à jour des paramètres globaux, sans modifier les profils."""
+    if field == 'nom':
+        value = str(value).strip()[:120] or 'Projet sans titre'
+    else:
+        limits = {'Q': (.01, 10000.), 'd50': (.1, 500.), 'tc': (.01, .2)}
+        if field not in limits:
+            raise ValueError('Paramètre inconnu.')
+        value = float(value)
+        lo, hi = limits[field]
+        if not np.isfinite(value) or not lo <= value <= hi:
+            raise ValueError('Paramètre hors plage : ' + field)
+    project[field] = value
+
+
+def global_sidebar(st):
+    # Le projet est la source de vérité. Les widgets reflètent aussi un JSON rechargé.
+    project = st.session_state.project6
+    keys = {field: 'hr8_global_' + field for field in ('nom', 'Q', 'd50', 'tc')}
+    for field, key in keys.items():
+        st.session_state[key] = project[field]
+
+    def changed(field):
+        set_project_parameter(st.session_state.project6, field, st.session_state[keys[field]])
+
+    st.sidebar.markdown('<div class="hrnavtitle hrnavdivider">Paramètres du projet</div>', unsafe_allow_html=True)
+    with st.sidebar.expander('Réglages globaux', expanded=True):
+        st.text_input('Nom du projet', key=keys['nom'], max_chars=120,
+                      on_change=changed, args=('nom',))
+        st.number_input('Débit commun Q (m³/s)', min_value=.01, max_value=10000., step=1.,
+                        format='%.2f', key=keys['Q'], on_change=changed, args=('Q',),
+                        help='Débit instantané du scénario. Ne modifie pas les débits journaliers observés.')
+        st.number_input('D50 (mm)', min_value=.1, max_value=500., step=1., format='%.2f',
+                        key=keys['d50'], on_change=changed, args=('d50',))
+        st.number_input('Seuil de Shields', min_value=.01, max_value=.2, step=.005, format='%.3f',
+                        key=keys['tc'], on_change=changed, args=('tc',))
+        st.caption('Modification appliquée automatiquement après validation du champ. Les chroniques observées restent inchangées.')
+    st.sidebar.caption('Prototype scientifique exploratoire · Sans calibration terrain')
+
+
+def v8_tests():
+    rows = []
+    def check(name, value): rows.append({'Test': name, 'Réussi': bool(value)})
+    p = {'nom': 'Démo', 'Q': 20., 'd50': 20., 'tc': .045,
+         'avant': default_profile(), 'apres': default_profile(True)}
+    a,b = p['avant'],p['apres']
+    r0 = compare(a,b,p['Q'],p['d50'],p['tc'])
+    set_project_parameter(p,'nom','La Nive – scénario A')
+    set_project_parameter(p,'Q',30.)
+    r1 = compare(a,b,p['Q'],p['d50'],p['tc'])
+    check('Réglage global Q : diagnostic recalculé', r1.loc['Cote eau (m)','Avant'] > r0.loc['Cote eau (m)','Avant'])
+    set_project_parameter(p,'d50',40.)
+    r2 = compare(a,b,p['Q'],p['d50'],p['tc'])
+    check('Réglage global D50 : rapport Shields divisé par deux', np.allclose(r2.loc['Shields / seuil',['Avant','Après']], r1.loc['Shields / seuil',['Avant','Après']]/2))
+    check('D50 indépendant de la géométrie hydraulique', np.isclose(r2.loc['Cote eau (m)','Avant'],r1.loc['Cote eau (m)','Avant']))
+    set_project_parameter(p,'tc',.06)
+    check('Sauvegarde des paramètres modifiés', read_project(project_bytes(p)) == p)
+    check('Géométries conservées après modification globale', p['avant']==a and p['apres']==b)
+    try:
+        set_project_parameter(p,'Q',-1.)
+        valid=False
+    except ValueError:
+        valid=p['Q']==30.
+    check('Refus du débit invalide sans modification du projet',valid)
+    return pd.DataFrame(rows)
+
+
 def workspace():
     import streamlit as st
     st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
@@ -1111,7 +1179,7 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V7.0</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V8.0</span></div>',unsafe_allow_html=True)
     nav=[('Accueil','Accueil','home'),('Projet et topographie','Projet & topographie','folder_open'),('Éditeur de restauration','Éditeur de restauration','edit'),('Diagnostic hydraulique','Hydraulique','water'),('Hydrologie','Hydrologie','monitoring'),('Sédiments et sensibilité','Sédiments & sensibilité','layers'),('Mesures de terrain','Mesures de terrain','straighten'),('Exports et sauvegarde','Rapports & sauvegarde','download'),('Documentation','Documentation','menu_book'),('Mode historique V5.2','Mode historique V5.2','history')]
     if 'hr_page' not in st.session_state: st.session_state.hr_page='Accueil'
     def go_to(target): st.session_state.hr_page=target
@@ -1121,14 +1189,13 @@ def workspace():
         if i==7: st.sidebar.markdown('<div class="hrnavtitle hrnavdivider">Restitution</div>',unsafe_allow_html=True)
         st.sidebar.button(label,key='hrnav'+str(i),icon=':material/'+icon+':',width='stretch',type='primary' if target==page else 'tertiary',on_click=go_to,args=(target,))
     if page=='Mode historique V5.2':
-        st.caption('Version historique conservée ; les réglages de ce mode ne sont pas ceux du projet V6.')
+        st.caption('Version historique conservée ; les réglages de ce mode restent indépendants du projet courant.')
         application(); return
     if 'project6' not in st.session_state:
         st.session_state.project6={'nom':'Démonstration – restauration fluviale','Q':20.,'d50':20.,'tc':.045,'avant':default_profile(),'apres':default_profile(True)}
         st.session_state.rev6=0
+    global_sidebar(st)
     p=st.session_state.project6; a,b=p['avant'],p['apres']; Q,d50,tc=p['Q'],p['d50'],p['tc']; rev=st.session_state.rev6
-    st.sidebar.caption(p['nom']); st.sidebar.write(f'Q = **{Q:g} m³/s** · D50 = **{d50:g} mm**')
-    st.sidebar.caption('Prototype scientifique exploratoire · Sans calibration terrain')
     if page=='Accueil':
         st.markdown('<div class="hrsection">Tableau de bord</div>',unsafe_allow_html=True)
         st.caption(f"Comparaison des scénarios de restauration · {p['nom']} · Q = {Q:g} m³/s · D50 = {d50:g} mm")
@@ -1156,11 +1223,7 @@ def workspace():
             st.caption('Ne pas charger de données confidentielles sur cette application publique.')
     elif page=='Projet et topographie':
         st.header('Configurer le projet')
-        with st.form('general'+str(rev)):
-            name=st.text_input('Nom du projet',p['nom'],max_chars=120); c=st.columns(3)
-            q=c[0].number_input('Débit (m³/s)',.01,10000.,Q); ds=c[1].number_input('D50 (mm)',.1,500.,d50); ts=c[2].number_input('Seuil Shields',.01,.2,tc,step=.005,format='%.3f')
-            if st.form_submit_button('Enregistrer les paramètres'):
-                p.update(nom=name,Q=q,d50=ds,tc=ts);st.rerun()
+        st.caption('Le nom du projet, Q, D50 et le seuil de Shields sont modifiables dans la barre latérale, rubrique Paramètres du projet.')
         for col,k,after in zip(st.columns(2),['avant','apres'],[False,True]):
             with col:
                 st.subheader('Après restauration' if after else 'Avant restauration'); s=p[k]
@@ -1236,7 +1299,7 @@ def workspace():
             fig=go.Figure(go.Scatter(x=d.date,y=d.Q,name='Débit',line=dict(color='#087f85')));fig.update_layout(yaxis_title='Q (m³/s)',height=300);st.plotly_chart(fig,width='stretch')
             qs=np.sort(d.Q.to_numpy())[::-1];fig=go.Figure(go.Scatter(x=100*np.arange(1,len(qs)+1)/(len(qs)+1),y=qs,line=dict(color='#087f85')));fig.update_layout(xaxis_title='Fréquence de dépassement empirique (%)',yaxis_title='Débit (m³/s)',height=300);st.plotly_chart(fig,width='stretch')
             import hashlib
-            key=hashlib.sha256(project_bytes(p)+d.to_csv(index=False).encode()).hexdigest()
+            key=hashlib.sha256(json.dumps({'avant':asdict(a),'apres':asdict(b),'d50':d50,'tc':tc},sort_keys=True).encode()+d.to_csv(index=False).encode()).hexdigest()
             if st.button('Calculer la comparaison hydrologique',type='primary'):
                 with st.spinner('Calcul des jours modélisables…'):st.session_state.hydresult6=(key,common_daily(d,a,b,d50,tc))
             saved=st.session_state.get('hydresult6')
@@ -1306,12 +1369,13 @@ def workspace():
         except ValueError as e:st.warning(str(e))
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**Paramètres globaux V8 :** modifiez le nom du projet, le débit instantané, le D50 et le seuil de Shields dans la barre latérale. Ces valeurs sont partagées entre les modules du projet et sauvegardées dans le fichier JSON. Les analyses hydrologiques utilisent les débits de la chronique et doivent être relancées si les paramètres de calcul changent. Le mode historique V5.2 reste indépendant.')
         st.markdown('**Atelier V7 :** les interventions modifient le profil en travers, pas la dynamique morphologique. Le journal du brouillon est exportable séparément. Les surfaces de terrassement sont intégrées sur l’emprise commune après interpolation linéaire et insertion des croisements ; une estimation de volume suppose une section constante le long du tronçon.')
         st.latex(r'Q=\sqrt{I}\sum_i\frac{A_i R_i^{2/3}}{n_i},\quad R_i=A_i/P_i');st.latex(r'\tau=\rho g R I,\quad \theta=\frac{\tau}{(\rho_s-\rho)gD}')
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=pd.concat([validation()[['Test','Réussi']],topo_tests()[['Test','Réussi']],v6_tests(),v7_tests(),v8_tests()],ignore_index=True);st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 if __name__=='__main__':
