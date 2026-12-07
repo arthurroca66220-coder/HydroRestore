@@ -1,38 +1,52 @@
-# HydroRestore — V6.0
+# FluvioRestore V20
 
-Outil exploratoire de comparaison hydraulique et hydromorphologique de scénarios de restauration fluviale. Prototype universitaire, non calibré.
+**Logiciel de prédiagnostic pour la restauration écologique et hydromorphologique des cours d'eau**  
+**Exploratory software for ecological river restoration**
 
-## Démarrage
-Python 3.12 conseillé. Dans le dossier du projet :
+[Ouvrir FluvioRestore / Open FluvioRestore](https://fluviorestore.streamlit.app)
 
-```sh
+Développé par Arthur ROCA dans le cadre du Master 2 Sciences de l'eau. FluvioRestore succède à HydroRestore. Version candidate à la diffusion publique ; pas de validation terrain indépendante à ce stade.
+
+## Fonctionnalités
+
+- Comparaison de profils avant/après, atelier de restauration et volumes de terrassement indicatifs.
+- Hydraulique 1D permanente : hauteur normale et lignes d'eau fluviales par pas standards ; rugosités, apports et conditions aval.
+- Hydrologie, mobilité des sédiments et capacités potentielles de transport (MPM, Wong-Parker, Engelund-Hansen dans leurs domaines de sélection).
+- Cartographie SIG, profils géoréférencés, chaînage et export GeoJSON.
+- Calage exploratoire, incertitudes, contrôle qualité, comparaison externe et exports JSON, CSV, Excel, PDF et ZIP.
+
+## Démarrage / Getting started
+
+1. Ouvrir le guide de démarrage, télécharger un exemple fictif ou créer un nouveau projet.
+2. Remplacer les profils synthétiques par des levés topographiques et bathymétriques dans un référentiel commun.
+3. Choisir le mode Expert pour l'hydraulique avancée et les sédiments. Configurer Q, les conditions aval et les rugosités avant de calculer.
+4. Vérifier les avertissements et comparer les résultats à des observations indépendantes. Sauvegarder le JSON et recalculer à la réouverture.
+
+English navigation and a getting-started guide are available. Detailed scientific modules, data column names and reports remain in French. Use the synthetic sample projects to explore the workflow; they are not field data.
+
+## Installation locale
+
+Dans le dossier `HydroRestore_public` (nom historique conservé pour le déploiement) :
+
+```bash
 python -m pip install -r requirements.txt
-python -m streamlit run app.py
+streamlit run app.py
 ```
 
-Sur Streamlit Community Cloud, conserver le chemin `HydroRestore_public/app.py` dans le dépôt existant et remplacer les fichiers dans ce dossier (ne pas imbriquer un nouveau dossier).
+Les deux fichiers Python doivent être mis à jour ensemble. Le schéma JSON historique reste pris en charge.
 
-## Modules
-- Accueil et navigation conditionnelle : seul le module ouvert est exécuté (sauf mode historique).
-- Projet : profils synthétiques simples, irréguliers fictifs ou importés ; rugosités indépendantes par rive et lit mineur.
-- Éditeur : élargissement, abaissement des banquettes, rehaussement du fond, rugosité, modification du tableau de points. Appliquer le scénario pour le conserver dans la session.
-- Diagnostic : profils à axes communs, indicateurs, courbes multi-débits sur demande.
-- Hydrologie : CSV ou Hub’Eau, débits classés, bilan mensuel ou annuel, fréquences calculées sur les mêmes jours modélisables. Les jours hors domaine ne sont pas assimilés à des non-débordements.
-- Sédiments : D16/D50/D84 et analyse locale de sensibilité, seuils indicatifs.
-- Mesures : import Q,cote, calcul des résidus, biais, RMSE, MAE ; pas de calage automatique.
-- Exports : JSON (profils et paramètres seulement), CSV, PNG, diagnostic hydraulique instantané PDF et Excel. Bilan hydrologique en CSV dans son module.
-- Documentation et tests ; mode historique V5.2 conservé séparément.
+## Tests et limites
 
-## Formats CSV
-Profil : `x,z` (mètres), x strictement croissant ; altitudes dans un même référentiel. Limites du lit mineur à vérifier manuellement. Chronique : `date,Q`, date ISO et débit moyen journalier en m³/s. Mesures : `Q,cote`, cote observée dans le référentiel vertical du profil. Les exemples sont fictifs.
+```bash
+python -c "from hydrorestore_core import all_tests20; r=all_tests20(); print(r.to_string(index=False)); assert r.Réussi.all()"
+```
 
-## Limites
-Écoulement uniforme permanent, 1D ; pas de remous, propagation des crues, stockage, transport solide calculé ou diagnostic écologique. Exclusion optionnelle des dépressions non reliées transversalement au point bas du chenal, non équivalente à une modélisation de connectivité longitudinale. Les transitions non résolues et les débits au-delà des extrémités du levé sont rejetés. Les paramètres et les profils doivent être justifiés. La confrontation à des mesures exige des données représentatives, non fournies. Ne pas utiliser seul pour dimensionner des ouvrages ou juger du risque d’inondation. Ne pas importer de données confidentielles. Les projets sont conservés dans la session, pas durablement sur le serveur ; télécharger le JSON avant de fermer la page.
+Le modèle ne calcule pas la propagation transitoire des crues, les ressauts hydrauliques, l'évolution du fond ou une réponse biologique. Les capacités de transport sont des estimations potentielles, non des flux observés. Les tests synthétiques ne démontrent pas une précision sur le terrain. La comparaison HEC-RAS et les mesures réelles restent à réaliser.
 
-## Références
-- [USACE — données de section et zones d’écoulement inefficace](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data)
-- [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html)
-- [Hub’Eau](https://hubeau.eaufrance.fr/)
+Références : [USACE HEC-RAS](https://www.hec.usace.army.mil/software/hec-ras/), [Hub'Eau](https://hubeau.eaufrance.fr/), [IGN Géoplateforme](https://data.geopf.fr/). Les références de méthode et les hypothèses détaillées figurent dans la documentation de l'application.
 
-## Tests
-`python tests_numeriques.py` : 39 tests numériques, dont 28 historiques et 11 nouveaux. Ces tests ne remplacent ni un test complet de l’interface ni une validation terrain.
+## Données, retours et réutilisation
+
+Sur l'application publique, le traitement s'effectue sur l'hébergement Streamlit et les données de projet sont conservées dans la session. Ne pas importer de données confidentielles ou personnelles ; conserver les sauvegardes JSON localement. Les fonds cartographiques et Hub'Eau sont des services externes. Voir [la politique de confidentialité Streamlit](https://streamlit.io/privacy-policy).
+
+[Signaler une anomalie](https://github.com/arthurroca66220-coder/HydroRestore/issues) avec un exemple reproductible non confidentiel. Le nom historique du dépôt est conservé pour ne pas perturber le déploiement. Les conditions de licence et de réutilisation restent à confirmer par l'auteur ; la visibilité publique du code n'est pas en elle-même une licence libre.

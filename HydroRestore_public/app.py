@@ -1,29 +1,34 @@
 from hydrorestore_core import *
 
 NAV16=[
- ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Cartographie V15','Cartographie SIG','map',False)]),
+ ('Projet','folder_open',[('Accueil','Tableau de bord','home',True),('Guide V20','Guide de démarrage','menu_book',True),('Assistant V16','Nouveau projet','add',True),('Projet et topographie','Données & topographie','terrain',True),('Cartographie V15','Cartographie SIG','map',False)]),
  ('Restauration','edit',[('Éditeur de restauration','Atelier de restauration','edit',True)]),
  ('Modélisation','water',[('Diagnostic hydraulique','Hydraulique locale','water',True),('Tronçon V11','Tronçon fluvial','route',True),('Lignes eau V12','Lignes d’eau','show_chart',False),('Hydraulique V17','Hydraulique avancée','water',False),('Hydrologie','Hydrologie','monitoring',True),('Hydromorphologie V13','Hydromorphologie','landscape',False),('Sédiments V18','Transport sédimentaire','layers',False),('Sédiments et sensibilité','Sédiments & sensibilité','layers',False)]),
  ('Validation','science',[('Mesures de terrain','Mesures de terrain','straighten',False),('Science V9','Analyse scientifique','science',False),('Validation V19','Validation scientifique','science',False),('Contrôle qualité V14','Contrôle qualité','fact_check',True)]),
  ('Restitution','description',[('Exports et sauvegarde','Rapports & sauvegarde','download',True),('Documentation','Documentation','menu_book',True),('Mode historique V5.2','Mode historique V5.2','history',False)])]
 
 
+EN20={'Projet':'Project','Restauration':'Restoration','Modélisation':'Modelling','Validation':'Validation','Restitution':'Reports & help','Tableau de bord':'Dashboard','Guide de démarrage':'Getting started','Nouveau projet':'New project','Données & topographie':'Data & topography','Cartographie SIG':'GIS mapping','Atelier de restauration':'Restoration editor','Hydraulique locale':'Local hydraulics','Tronçon fluvial':'River reach','Lignes d’eau':'Water surface profiles','Hydraulique avancée':'Advanced hydraulics','Hydrologie':'Hydrology','Hydromorphologie':'Hydromorphology','Transport sédimentaire':'Sediment transport','Sédiments & sensibilité':'Sediment & sensitivity','Mesures de terrain':'Field observations','Analyse scientifique':'Scientific analysis','Validation scientifique':'Scientific validation','Contrôle qualité':'Quality checks','Rapports & sauvegarde':'Reports & save','Documentation':'Documentation','Mode historique':'Legacy mode'}
+
+
 def navigation16(st,page,go_to):
-    st.sidebar.caption('ESPACE DE TRAVAIL')
-    mode=st.sidebar.radio('Mode d’utilisation',['Débutant','Expert'],horizontal=True,key='hr16_mode',index=0)
-    st.sidebar.caption('Expert : tous les modules. Le mode débutant simplifie uniquement la navigation.')
+    language=st.sidebar.radio('Langue / Language',['Français','English'],horizontal=True,key='fr20_language')
+    en=language=='English'
+    st.sidebar.caption('WORKSPACE' if en else 'ESPACE DE TRAVAIL')
+    mode=st.sidebar.radio('Mode' if en else 'Mode d’utilisation',['Débutant','Expert'],format_func=lambda x:'Beginner' if en and x=='Débutant' else x,horizontal=True,key='hr16_mode',index=0)
+    st.sidebar.caption('English navigation and guide; detailed scientific tools remain in French.' if en else 'Expert : tous les modules. Le mode débutant simplifie uniquement la navigation.')
     for title,icon,items in NAV16:
         active=any(x[0]==page for x in items)
-        with st.sidebar.expander(title,expanded=active,icon=':material/'+icon+':'):
+        with st.sidebar.expander(EN20.get(title,title) if en else title,expanded=active,icon=':material/'+icon+':'):
             for target,label,symbol,basic in items:
                 if mode=='Expert' or basic or target==page:
-                    st.button(label,key='hr16nav'+target,icon=':material/'+symbol+':',width='stretch',type='primary' if target==page else 'tertiary',on_click=go_to,args=(target,))
+                    st.button(EN20.get(label,label) if en else label,key='hr16nav'+target,icon=':material/'+symbol+':',width='stretch',type='primary' if target==page else 'tertiary',on_click=go_to,args=(target,))
 
 
 def wizard16(st,p):
     st.header('Assistant de création de projet')
     st.info('Créez une base de travail fictive, puis remplacez les profils par vos levés. Les paramètres restent modifiables ensuite.')
-    st.download_button('Sauvegarder le projet actuel avant de le remplacer',workspace_bytes(p,st.session_state),'hydrorestore_projet_precedent.json','application/json',on_click='ignore')
+    st.download_button('Sauvegarder le projet actuel avant de le remplacer',workspace_bytes(p,st.session_state),'fluviorestore_projet_precedent.json','application/json',on_click='ignore')
     mode=st.radio('Échelle du projet',['Section unique','Tronçon multi-sections'],horizontal=True,key='wizardmode16')
     name=st.text_input('Nom du nouveau projet',value='Mon projet de restauration',max_chars=120,key='wizname16')
     cols=st.columns(3);Q=cols[0].number_input('Q (m³/s)',.01,10000.,20.,key='wizq16');d50=cols[1].number_input('D50 (mm)',.1,500.,20.,key='wizd16');tc=cols[2].number_input('Shields',.01,.2,.045,step=.005,format='%.3f',key='wiztc16')
@@ -59,7 +64,7 @@ def stale_notice16(st,p,page):
 
 def workspace():
     import streamlit as st
-    st.set_page_config(page_title='HydroRestore | Restauration fluviale',page_icon='🌊',layout='wide')
+    st.set_page_config(page_title='FluvioRestore – Restauration écologique des cours d’eau',page_icon='🌿',layout='wide',menu_items={'About':'FluvioRestore V20 | Arthur ROCA | Outil exploratoire de restauration écologique des cours d’eau. Validation terrain nécessaire.'})
     st.markdown('''<style>
     .block-container{padding-top:2rem;padding-bottom:2rem;max-width:1260px}
     [data-testid="stSidebar"]{border-right:1px solid rgba(120,150,150,.25)}
@@ -86,7 +91,7 @@ def workspace():
     div[data-testid="stDownloadButton"] button[kind="primary"],div[data-testid="stDownloadButton"] [data-testid="stBaseButton-primary"]{background:#176e72;border-color:#176e72;color:white;}
     @media(max-width:600px){.hrhero{padding:10px;gap:8px}.hrhero .hrbrand{font-size:1.2rem}.hrhero .hrsub{font-size:.72rem}.hrhero .hrversion{display:none}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M4 13 Q24 0 34 14 T14 30 T45 44" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M7 22 L12 31 M38 12 L44 4 M31 35 L25 44" stroke="#aed5a5" stroke-width="3" stroke-linecap="round"/></svg><div><div class="hrbrand">HydroRestore</div><div class="hrsub">Hydraulique · Hydromorphologie · Restauration fluviale</div></div><span class="hrversion">V19.0</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="hrhero"><svg width="42" height="42" viewBox="0 0 50 50" aria-hidden="true"><path d="M6 4 C42 -2 48 17 26 24 S1 39 44 47" fill="none" stroke="#77d7cb" stroke-width="6" stroke-linecap="round"/><path d="M10 19 Q0 6 6 3 Q19 5 10 19 M33 37 Q45 23 49 29 Q47 42 33 37" fill="#aed5a5"/></svg><div><div class="hrbrand">FluvioRestore</div><div class="hrsub">Comprendre, modéliser et restaurer les cours d’eau</div></div><span class="hrversion">V20.0</span></div>',unsafe_allow_html=True)
     if 'hr_page' not in st.session_state:st.session_state.hr_page='Accueil'
     def go_to(target):st.session_state.hr_page=target
     page=st.session_state.hr_page
@@ -114,12 +119,15 @@ def workspace():
         return
     global_sidebar(st)
     p=st.session_state.project6; a,b=p['avant'],p['apres']; Q,d50,tc=p['Q'],p['d50'],p['tc']; rev=st.session_state.rev6
-    if page not in ('Accueil','Assistant V16'):
+    if page not in ('Accueil','Assistant V16','Guide V20'):
         stale_notice16(st,p,page)
-    if page=='Assistant V16':
+    if page=='Guide V20':
+        guide20(st,go_to)
+    elif page=='Assistant V16':
         wizard16(st,p)
     elif page=='Accueil':
-        st.markdown('<div class="hrsection">Tableau de bord</div>',unsafe_allow_html=True)
+        welcome20(st,go_to)
+        st.markdown('<div class="hrsection">Tableau de bord / Dashboard</div>' if st.session_state.get('fr20_language')=='English' else '<div class="hrsection">Tableau de bord</div>',unsafe_allow_html=True)
         st.caption(f"Comparaison des scénarios de restauration · {p['nom']} · Q = {Q:g} m³/s · D50 = {d50:g} mm")
         df=None
         try:
@@ -138,7 +146,7 @@ def workspace():
             if st.button('Préparer le diagnostic PDF',key='dashprepare16',type='primary',width='stretch',icon=':material/download:'):
                 with st.spinner('Préparation du rapport…'):st.session_state['dashpdf16']=(scientific_signature(p),report_pdf(p,df))
             saved_pdf=st.session_state.get('dashpdf16')
-            if saved_pdf and saved_pdf[0]==scientific_signature(p):st.download_button('Télécharger le diagnostic PDF',saved_pdf[1],'diagnostic_hydrorestore.pdf','application/pdf',key='dashboardpdf61',on_click='ignore')
+            if saved_pdf and saved_pdf[0]==scientific_signature(p):st.download_button('Télécharger le diagnostic PDF',saved_pdf[1],'diagnostic_fluviorestore.pdf','application/pdf',key='dashboardpdf61',on_click='ignore')
         st.button('Créer un nouveau projet avec l’assistant',icon=':material/add:',on_click=go_to,args=('Assistant V16',),key='wizardhome16')
         c1,c2=st.columns(2)
         c1.button('Configurer mon projet',width='stretch',icon=':material/settings:',on_click=go_to,args=('Projet et topographie',),key='dashboardproject61')
@@ -335,12 +343,12 @@ def workspace():
             meta=st.session_state.setdefault('metadata10',{})
             for label in ['Cours d’eau / tronçon','Origine et date des levés','Référentiel vertical','Hypothèses et remarques']:
                 meta[label]=st.text_area(label,value=meta.get(label,''),max_chars=1000,key='meta10'+label+str(rev))
-        st.download_button('Sauvegarder le projet JSON complet',workspace_bytes(p,st.session_state),'hydrorestore_projet.json','application/json');st.caption('Profils, paramètres, variantes, brouillon et journal, métadonnées, tronçon multi-sections, réglages longitudinaux V14 et dernière chronique chargée. Les analyses doivent être recalculées après ouverture. Ne pas partager de données confidentielles.')
+        st.download_button('Sauvegarder le projet JSON complet',workspace_bytes(p,st.session_state),'fluviorestore_projet.json','application/json');st.caption('Profils, paramètres, variantes, brouillon et journal, métadonnées, tronçon multi-sections, réglages longitudinaux V14 et dernière chronique chargée. Les analyses doivent être recalculées après ouverture. Ne pas partager de données confidentielles.')
         f=guarded_upload16(st,'Ouvrir un projet JSON',type='json')
         if f and st.button('Charger le projet'):
             try:
                 loaded,state=read_workspace(f.getvalue())
-                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19']:st.session_state.pop(k,None)
+                for k in ['variants9','variantsbase9','editor7','rawhyd10','metadata10','hyd6','hydresult6','hydreport9','cal9','mc9','calreport10','mcreport10','troncon11','tr11result','gvf12result','hm13result','hm13grainsettings','gvf14config','hm14config','gis15','gis15stations','config17saved','result17','config18saved','result18','reference19saved','result19','benchmark19','report20','zip20','dashpdf16','png16','localexports16_data']:st.session_state.pop(k,None)
                 st.session_state.update(state);st.session_state.project6=loaded;st.session_state.rev6+=1;st.rerun()
             except Exception as e:st.error('Projet invalide : '+str(e))
         st.subheader('Exporter les résultats du projet courant')
@@ -357,7 +365,7 @@ def workspace():
                 with st.spinner('Préparation des fichiers…'):st.session_state['localexports16_data']=(scientific_signature(p),report_pdf(p,df),excel_export(p,df))
             local=st.session_state.get('localexports16_data')
             if local and local[0]==scientific_signature(p):
-                st.download_button('Diagnostic PDF',local[1],'diagnostic_hydrorestore.pdf','application/pdf',on_click='ignore');st.download_button('Classeur Excel',local[2],'diagnostic_hydrorestore.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',on_click='ignore')
+                st.download_button('Diagnostic PDF',local[1],'diagnostic_fluviorestore.pdf','application/pdf',on_click='ignore');st.download_button('Classeur Excel',local[2],'diagnostic_fluviorestore.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',on_click='ignore')
             st.subheader('Rapport scientifique étendu')
             saved=st.session_state.get('hydreport9');valid=bool(saved and saved[0]==hydro_signature(p));aligned=st.checkbox('Inclure les terrassements : je confirme les mêmes repères x et z',key='reportaligned9');include=st.checkbox('Inclure le dernier bilan hydrologique calculé',value=valid,disabled=not valid,key='reporthyd9')
             if not valid:st.caption('Aucun bilan hydrologique compatible : recalculer dans Hydrologie pour l’inclure.')
@@ -365,16 +373,29 @@ def workspace():
             hyd=saved[1] if valid and include else None;source=saved[2] if valid and include else '';science=current_science(p,st.session_state)
             if hm_current(st.session_state.get('troncon11'),p,st.session_state):st.caption('Le ZIP inclut également le dernier diagnostic hydromorphologique V13 calculé et compatible avec le tronçon. Le PDF étendu comprend également les résultats longitudinaux compatibles ; les réglages V14 sont sauvegardés dans le JSON.')
             st.caption('Dernières analyses compatibles incluses : '+(', '.join({'cal':'calage','mc':'Monte-Carlo'}[k] for k in science) if science else 'aucun calage ou Monte-Carlo calculé pour ces paramètres.'))
+            key20=export_key20(p,st.session_state,hyd,source,aligned)
             if st.button('Préparer le rapport scientifique PDF',key='reportprepare16'):
                 with st.spinner('Préparation du rapport scientifique…'):
-                    st.download_button('Télécharger le rapport scientifique PDF',report_pdf(p,df,hyd,source,aligned,science,st.session_state),'rapport_scientifique.pdf','application/pdf',key='report9',on_click='ignore')
+                    st.session_state['report20']=(key20,report_pdf(p,df,hyd,source,aligned,science,st.session_state))
+            if st.session_state.get('report20',(None,))[0]==key20:
+                st.download_button('Télécharger le rapport scientifique PDF',st.session_state['report20'][1],'rapport_fluviorestore.pdf','application/pdf',key='report9',on_click='ignore')
             if st.button('Préparer le ZIP complet',key='zip10'):
-                with st.spinner('Génération des exports…'):st.download_button('Télécharger le ZIP complet',export_zip10(p,st.session_state,df,hyd,source,aligned),'hydrorestore_diagnostic.zip','application/zip',on_click='ignore')
+                with st.spinner('Génération des exports…'):
+                    st.session_state['zip20']=(key20,export_zip10(p,st.session_state,df,hyd,source,aligned))
+            if st.session_state.get('zip20',(None,))[0]==key20:
+                st.download_button('Télécharger le ZIP complet',st.session_state['zip20'][1],'fluviorestore_diagnostic.zip','application/zip',on_click='ignore')
+            if any(st.session_state.get(k,(None,))[0] not in (None,key20) for k in ('report20','zip20')):
+                st.caption('Projet modifié : préparer de nouveau les exports étendus.')
+                for k in ('report20','zip20'):
+                    if st.session_state.get(k,(None,))[0]!=key20:st.session_state.pop(k,None)
+
         except ValueError as e:st.warning(str(e))
     elif page=='Contrôle qualité V14':
         quality_page14(st,p)
     elif page=='Documentation':
         st.header('Méthodes, validation et guide utilisateur');st.write(LIMITS)
+        st.markdown('**V20 :** nouvelle identité FluvioRestore, accueil public, navigation et guide français/anglais, exemples, confidentialité et téléchargements persistants dans la session. Les modules scientifiques détaillés restent en français. Anciennes sauvegardes HydroRestore compatibles.')
+        st.button('Ouvrir le guide de démarrage',key='docguide20',on_click=go_to,args=('Guide V20',))
         st.markdown('**V19 :** vérification numérique indépendante et comparaison aux références externes. '+VALID19_LIMITS+' [Référence USACE]('+VALID19_REF+').')
         st.markdown('**V18 :** transport potentiel et diversité hydraulique à partir des états V17, seuils échantillonnés et gradients de capacité. '+SED18_LIMITS+' [MPM]('+SED18_REF_MPM+') · [Engelund-Hansen]('+SED18_REF_EH+').')
         st.markdown('**V17 :** module indépendant de pas standards avec alpha variable, rugosités par zone, apports, courbe de tarage et calage exploratoire. '+LIMITS17)
@@ -393,7 +414,7 @@ def workspace():
         st.markdown('Les sous-sections sont définies par les limites du lit mineur ; les interfaces fictives ne sont pas mouillées. La connectivité locale suit le chenal principal à une cote donnée ; les dépressions isolées sont exclues par défaut. Cela ne démontre pas une connexion longitudinale réelle. Si une transition crée une discontinuité de débitance non résolue, le calcul est refusé. Les profils ont une capacité limitée à la cote de leur extrémité la plus basse.')
         import_guide(st,'topo','doc6');import_guide(st,'debit','doc6d');st.markdown('**Références :** [USACE — données de section et zones inefficaces](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/latest/entering-and-editing-geometric-data/cross-section-data) · [USGS — seuils indicatifs de mobilité](https://pubs.usgs.gov/sir/2008/5093/table7.html) · [Hub’Eau](https://hubeau.eaufrance.fr/)')
         if st.button('Exécuter les tests numériques'):
-            tests=all_tests19();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
+            tests=all_tests20();st.metric('Tests réussis',f'{tests.Réussi.sum()}/{len(tests)}');st.dataframe(tests,width='stretch',hide_index=True)
         st.warning('Tests analytiques et numériques, non validation par mesures de terrain. Ne pas importer de données confidentielles sur un hébergement public.')
 
 
@@ -490,7 +511,7 @@ def advanced_page17(st,p,rev):
     with st.expander('Méthode et hypothèses'):
         st.latex(r'\alpha=\frac{\sum_i A_i V_i^3}{A V^3},\quad H=z_{eau}+\alpha V^2/(2g)')
         st.latex(r'Q_d=Q_u+Q_l,\quad Q_dH_d=Q_uH_u+Q_lH_l-\bar Q(h_f+h_t+h_m)')
-        st.markdown('Le second bilan est une approximation propre à HydroRestore pour les apports répartis. [USACE — subdivision des sections](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.1/theoretical-basis-for-one-dimensional-and-two-dimensional-hydrodynamic-calculations/1d-steady-flow-water-surface-profiles/cross-section-subdivision-for-conveyance-calculations).')
+        st.markdown('Le second bilan est une approximation propre à FluvioRestore pour les apports répartis. [USACE — subdivision des sections](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.1/theoretical-basis-for-one-dimensional-and-two-dimensional-hydrodynamic-calculations/1d-steady-flow-water-surface-profiles/cross-section-subdivision-for-conveyance-calculations).')
 
 
 
@@ -595,7 +616,7 @@ def validation_page19(st,p,rev):
             b,d=state['benchmark19'];st.metric('Cas réussis',f'{b.Réussi.sum()}/{len(b)}');st.dataframe(b,width='stretch',hide_index=True)
             fig=go.Figure()
             for name,g in d.groupby('Cas',sort=False):fig.add_scatter(x=g['PK (m)'],y=g['Résidu (m)']*1000,mode='lines+markers',name=name)
-            fig.update_layout(xaxis_title='PK (m)',yaxis_title='HydroRestore − référence (mm)');st.plotly_chart(fig,use_container_width=True,key='bench19plot')
+            fig.update_layout(xaxis_title='PK (m)',yaxis_title='FluvioRestore − référence (mm)');st.plotly_chart(fig,use_container_width=True,key='bench19plot')
             st.download_button('Exporter les cas de référence CSV',b.to_csv(index=False),'cas_reference_v19.csv',on_click='ignore');st.download_button('Exporter les profils de référence CSV',d.to_csv(index=False),'profils_reference_v19.csv',on_click='ignore')
     with tab2:
         tr=state.get('troncon11');adv=current17(tr,p,state)
@@ -626,13 +647,63 @@ def validation_page19(st,p,rev):
                 _,_,meta,(rows,stats)=saved;st.subheader('Dernière comparaison calculée');st.caption(meta['type']+' · '+meta['source']);st.dataframe(stats,width='stretch',hide_index=True);st.dataframe(rows,width='stretch',hide_index=True)
                 paired=rows[rows.appariement.eq('Contrôle')]
                 if len(paired):
-                    fig=go.Figure(go.Scatter(x=paired.cote_m,y=paired.modele_m,mode='markers',text=paired.section,name='Contrôles'));lo=min(paired.cote_m.min(),paired.modele_m.min());hi=max(paired.cote_m.max(),paired.modele_m.max());fig.add_scatter(x=[lo,hi],y=[lo,hi],mode='lines',name='Identité');fig.update_layout(xaxis_title='Référence (m)',yaxis_title='HydroRestore (m)');st.plotly_chart(fig,use_container_width=True,key='compare19plot')
+                    fig=go.Figure(go.Scatter(x=paired.cote_m,y=paired.modele_m,mode='markers',text=paired.section,name='Contrôles'));lo=min(paired.cote_m.min(),paired.modele_m.min());hi=max(paired.cote_m.max(),paired.modele_m.max());fig.add_scatter(x=[lo,hi],y=[lo,hi],mode='lines',name='Identité');fig.update_layout(xaxis_title='Référence (m)',yaxis_title='FluvioRestore (m)');st.plotly_chart(fig,use_container_width=True,key='compare19plot')
                 st.download_button('Exporter la comparaison Excel',validation_excel19(saved),'validation_v19.xlsx',on_click='ignore');st.download_button('Exporter les appariements CSV',rows.to_csv(index=False),'appariements_v19.csv',on_click='ignore')
             elif state.get('result19'):st.warning('Comparaison obsolète : relancer le calcul.')
     with tab3:
         st.markdown('''**Protocole reproductible**\n\n1. Relever les profils en travers et la bathymétrie dans un référentiel commun ; préciser la date et les incertitudes.\n2. Documenter les débits (Hub’Eau, jaugeages, affluents) et les cotes observées simultanées.\n3. Définir les conditions aval et les rugosités ; réserver des points indépendants du calage.\n4. Dans HEC-RAS, construire le même tronçon 1D permanent fluvial, avec les mêmes distances, paramètres et conditions limites ; choisir la moyenne arithmétique des pentes de frottement si compatible.\n5. Exporter les cotes d’eau par section et débit et compléter le modèle CSV. Écarter les états non convergés.\n6. Comparer les résidus, le biais, la MAE, la RMSE et la couverture ; discuter les incertitudes et les écarts. Ne pas présenter une comparaison intermodèle comme une validation terrain.\n\n**Cas de terrain :** à définir selon les profils, les cotes et les débits réellement disponibles. Un MNT terrestre ne suffit pas à reconstruire la bathymétrie.''')
         st.markdown('[USACE — méthode des pas standards]('+VALID19_REF+')')
 
+
+
+def welcome20(st,go_to):
+    en=st.session_state.get('fr20_language')=='English'
+    st.title('Ecological river restoration' if en else 'Restauration écologique des cours d’eau')
+    st.write('FluvioRestore is an exploratory tool for river restoration, 1D hydraulics, hydrology, sediment mobility, GIS and scenario comparison.' if en else 'FluvioRestore est un outil de prédiagnostic pour la restauration écologique et hydromorphologique des cours d’eau : hydraulique 1D, hydrologie, sédiments, cartographie SIG et comparaison de scénarios.')
+    st.caption('Arthur ROCA · Master 2 Sciences de l’eau · V20.0 · '+('Public release candidate' if en else 'Version candidate à la diffusion publique'))
+    st.info('Exploratory modelling, not an engineering or ecological assessment. Field validation is still required.' if en else 'Modélisation exploratoire : les résultats ne remplacent ni une étude hydraulique réglementaire, ni un diagnostic écologique de terrain. La validation indépendante sur données réelles reste à réaliser.')
+    st.button('Getting started' if en else 'Guide de démarrage et exemples',key='homeguide20',on_click=go_to,args=('Guide V20',),type='primary')
+
+
+def guide20(st,go_to):
+    en=st.session_state.get('fr20_language')=='English'
+    st.header('Getting started' if en else 'Guide de démarrage')
+    st.caption('English guide and navigation; detailed tools, tables and exports are currently in French.' if en else 'FluvioRestore V20 — anciennement HydroRestore. Les fichiers JSON historiques restent compatibles.')
+    if en:
+        st.markdown("""**1. Create a project.** Choose a single cross-section or a multi-section reach. Generated profiles are synthetic. Replace them with surveys and bathymetry.
+
+**2. Define restoration scenarios.** Use the restoration editor to adjust geometry. Confirm a common vertical datum and units (m, m³/s, mm).
+
+**3. Configure the reach.** Enter section chainages increasing downstream; use GIS mapping if coordinates are available. Switch to Expert mode for advanced tools.
+
+**4. Model.** Set upstream flow, roughness and downstream boundary conditions in Advanced hydraulics. Run sediment transport after hydraulics. Check warnings and excluded states.
+
+**5. Validate and export.** Compare against independent measurements, review quality checks and save the complete JSON project. Recompute after reopening.""")
+    else:
+        st.markdown("""**1. Créer le projet.** Choisir une section unique ou un tronçon. Les géométries générées sont fictives : les remplacer par des levés incluant la bathymétrie.
+
+**2. Concevoir la restauration.** Modifier le profil dans l’atelier ; confirmer les repères communs et les unités (m, m³/s, mm).
+
+**3. Configurer le tronçon.** Renseigner les PK croissants vers l’aval et les positions SIG si disponibles. Activer le mode Expert pour les modules avancés.
+
+**4. Calculer.** Définir Q amont, les rugosités et la condition aval dans Hydraulique avancée. Calculer ensuite le transport sédimentaire. Examiner les avertissements et les états exclus.
+
+**5. Valider et exporter.** Comparer à des mesures indépendantes, vérifier le contrôle qualité et sauvegarder le projet JSON complet. Relancer les calculs après réouverture.""")
+    st.button('New project' if en else 'Créer un nouveau projet',key='guidewizard20',on_click=go_to,args=('Assistant V16',))
+    st.subheader('Downloadable examples' if en else 'Projets d’exemple téléchargeables')
+    for kind,name_fr,name_en in [('section','Section unique – avant/après','Single cross-section – before/after'),('troncon','Tronçon fictif de 400 m – V17 préconfigurée','Synthetic 400 m reach – V17 settings')]:
+        p,state=example20(kind)
+        st.download_button(name_en if en else name_fr,workspace_bytes(p,state),'fluviorestore_exemple_'+kind+'.json','application/json',key='example20'+kind,on_click='ignore')
+    st.caption('Open these files from Reports & save. No real survey or measured data are included.' if en else 'Ouvrir ces fichiers dans Rapports & sauvegarde. Aucun levé réel ni mesure de terrain ne sont inclus.')
+    st.button('Reports & save' if en else 'Rapports & sauvegarde',key='guideexport20',on_click=go_to,args=('Exports et sauvegarde',))
+    st.subheader('Data and privacy' if en else 'Données et confidentialité')
+    st.markdown('Files and computations are processed on the public Streamlit host; project state is kept in the session. Save your JSON locally before closing or restarting. Do not upload personal, confidential or sensitive site information. External map services and Hub’Eau may receive map or hydrological requests. Hosting may retain technical logs; no specific retention period is guaranteed here.' if en else 'Les fichiers et calculs sont traités sur l’hébergement public Streamlit ; les projets sont conservés dans la session. Téléchargez votre JSON avant de fermer ou redémarrer. Ne transmettez pas de données personnelles, confidentielles ou de sites sensibles. Les services de fonds cartographiques et Hub’Eau peuvent recevoir des requêtes. L’hébergeur peut conserver des journaux techniques ; aucune durée de conservation particulière n’est garantie ici.')
+    st.markdown('[Streamlit – Privacy policy](https://streamlit.io/privacy-policy) · [Hub’Eau](https://hubeau.eaufrance.fr/) · [IGN](https://www.ign.fr/)')
+    st.subheader('Scientific limitations and feedback' if en else 'Limites scientifiques et retours')
+    st.write('Steady 1D flow, potential sediment transport, no prediction of bed evolution or ecological response. Report a reproducible issue without confidential inputs.' if en else 'Écoulement 1D permanent, transport solide potentiel, sans prédiction d’évolution du fond ni de réponse biologique. Signaler les anomalies avec un exemple reproductible non confidentiel.')
+    st.markdown('[GitHub – signaler une anomalie / report an issue](https://github.com/arthurroca66220-coder/HydroRestore/issues)')
+    st.button('Scientific documentation' if en else 'Documentation scientifique',key='guidedoc20',on_click=go_to,args=('Documentation',))
+    st.caption('FluvioRestore · Arthur ROCA. Conditions de réutilisation à préciser par l’auteur / reuse terms to be confirmed by the author.')
 
 if __name__=='__main__':
     workspace()

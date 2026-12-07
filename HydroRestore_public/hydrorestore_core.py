@@ -1,4 +1,4 @@
-"""HydroRestore V5.2 - diagnostic comparatif en écoulement uniforme."""
+"""FluvioRestore V20 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -466,7 +466,7 @@ def topo_app(st,mode):
 
 def application():
     import streamlit as st
-    st.title('HydroRestore | Laboratoire de restauration fluviale')
+    st.title('FluvioRestore | Laboratoire de restauration fluviale')
     st.caption('V5.2 • Comparaison de scénarios • Écoulement permanent et uniforme')
     st.markdown('**Outil exploratoire de restauration fluviale** : comparez des géométries, des conditions hydrauliques et des chroniques de débits.')
     with st.expander('À propos et précautions d’utilisation'):
@@ -508,7 +508,7 @@ def application():
         df=pd.DataFrame({'Avant':ra,'Après':rb}); df['Variation (%)']=100*(df['Après']-df['Avant'])/df['Avant'].replace(0,np.nan)
         st.dataframe(df.round(3),width='stretch',height=490); st.caption('Variation non définie si la valeur initiale est nulle. Profils sur des axes communs, avec exagération verticale possible.')
         export=pd.concat([pd.DataFrame({'Avant':asdict(a),'Après':asdict(b)}),pd.DataFrame({'Avant':{'Q (m³/s)':Q,'D50 (mm)':d50,'Seuil Shields':tc},'Après':{'Q (m³/s)':Q,'D50 (mm)':d50,'Seuil Shields':tc}}),df])
-        st.download_button('Exporter paramètres et résultats',export.to_csv(sep=';').encode('utf-8-sig'),'HydroRestore_V4.csv','text/csv')
+        st.download_button('Exporter paramètres et résultats',export.to_csv(sep=';').encode('utf-8-sig'),'FluvioRestore_V4.csv','text/csv')
     with tabs[1]:
         st.subheader('Réponse hydraulique à différents débits')
         qmax=st.number_input('Débit maximal exploré (m³/s)',0.02,20000.,max(60.,2*Q),step=5.)
@@ -530,7 +530,7 @@ def application():
                 if qb<=qmax: fig.add_vline(x=qb,line_dash='dot',line_color=color,row=r,col=c)
         fig.update_layout(height=650); st.plotly_chart(fig,width='stretch')
         st.caption('Pointillés : débits de plein bord. Balayage de débits stationnaires, pas un hydrogramme de crue.')
-        st.download_button('Exporter les courbes',sweep.to_csv(index=False,sep=';').encode('utf-8-sig'),'HydroRestore_debits.csv','text/csv')
+        st.download_button('Exporter les courbes',sweep.to_csv(index=False,sep=';').encode('utf-8-sig'),'FluvioRestore_debits.csv','text/csv')
     with tabs[2]:
         st.subheader('Effet de chaque modification à partir de l’état initial')
         scenarios={'Initial':a,'Largeur seule':replace(a,b=b.b),'Talus seuls':replace(a,z=b.z),'Rugosité seule':replace(a,n=b.n),'Pente seule':replace(a,I=b.I),'Hauteur de berge seule':replace(a,H=b.H),'Largeur lit majeur seule':replace(a,L=b.L),'Rugosité lit majeur seule':replace(a,nf=b.nf),'Toutes modifications':b}
@@ -625,7 +625,10 @@ import io
 import json
 from datetime import date
 
-VERSION = '19.0'
+VERSION = '20.0'
+BRAND = 'FluvioRestore'
+PUBLIC_URL = 'https://fluviorestore.streamlit.app'
+CREATOR = 'Arthur ROCA'
 from functools import lru_cache
 import zipfile
 COLORS = {'Avant':'#66788a', 'Après':'#087f85'}
@@ -822,7 +825,7 @@ def overlay_fig(a,b):
 
 
 def project_bytes(p):
-    return json.dumps({'schema':1,'version':VERSION,'nom':p['nom'],'Q':p['Q'],'d50':p['d50'],'tc':p['tc'],'avant':asdict(p['avant']),'apres':asdict(p['apres'])},ensure_ascii=False,indent=2,allow_nan=False).encode('utf-8')
+    return json.dumps({'schema':1,'version':VERSION,'application':BRAND,'nom':p['nom'],'Q':p['Q'],'d50':p['d50'],'tc':p['tc'],'avant':asdict(p['avant']),'apres':asdict(p['apres'])},ensure_ascii=False,indent=2,allow_nan=False).encode('utf-8')
 
 
 def read_project(raw):
@@ -879,7 +882,7 @@ def variant_base(p):
 
 def workspace_bytes(p,state):
     raw=state.get('rawhyd10'); ed=state.get('editor7'); variants=state.get('variants9',{}) if state.get('variantsbase9')==variant_base(p) else {}
-    archive={'schema':2,'version':VERSION,'project':json.loads(project_bytes(p)),'variantes':{k:asdict(v) for k,v in variants.items()},'metadata':state.get('metadata10',{})}
+    archive={'schema':2,'version':VERSION,'application':BRAND,'project':json.loads(project_bytes(p)),'variantes':{k:asdict(v) for k,v in variants.items()},'metadata':state.get('metadata10',{})}
     if raw is not None:
         d,source,start,end=raw
         archive['hydrologie']={'source':source,'debut':str(start),'fin':str(end),'observations':json.loads(d[['date','Q']].to_json(orient='records',date_format='iso'))}
@@ -904,6 +907,7 @@ def workspace_bytes(p,state):
 def read_workspace(raw):
     if len(raw)>12_000_000:raise ValueError('Projet trop volumineux (12 Mo max).')
     data=json.loads(raw)
+    if not isinstance(data,dict):raise ValueError('Le projet JSON doit être un objet.')
     if data.get('schema')==1:return read_project(raw),{}
     if data.get('schema')!=2:raise ValueError('Schéma de projet non reconnu.')
     p=read_project(json.dumps(data['project']).encode()); state={}; variants=data.get('variantes',{})
@@ -995,7 +999,7 @@ def png_profile(a,b):
     from matplotlib.figure import Figure
     f=Figure(figsize=(10,4)); ax=f.subplots()
     for s,name in [(a,'Avant'),(b,'Après')]: ax.plot(s.x,s.z,label=name,color=COLORS[name],lw=2)
-    ax.set(xlabel='Distance transversale (m)',ylabel='Cote (m)',title='HydroRestore — comparaison des profils'); ax.legend(); ax.grid(alpha=.2); f.tight_layout(); buf=io.BytesIO(); f.savefig(buf,format='png',dpi=180); return buf.getvalue()
+    ax.set(xlabel='Distance transversale (m)',ylabel='Cote (m)',title='FluvioRestore — comparaison des profils'); ax.legend(); ax.grid(alpha=.2); f.tight_layout(); buf=io.BytesIO(); f.savefig(buf,format='png',dpi=180); return buf.getvalue()
 
 
 def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
@@ -1003,8 +1007,8 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
     from matplotlib.backends.backend_pdf import PdfPages
     import textwrap
     buf=io.BytesIO()
-    with PdfPages(buf) as pdf:
-        f=Figure(figsize=(8.27,11.69)); ax=f.add_axes([.09,.08,.82,.84]); ax.axis('off'); f.text(.09,.95,'HydroRestore | Diagnostic exploratoire',fontsize=18,color='#123c43',weight='bold')
+    with PdfPages(buf, metadata={'Title': 'FluvioRestore – Diagnostic exploratoire', 'Subject': 'Restauration écologique et hydromorphologique des cours d’eau', 'Creator': 'FluvioRestore V'+VERSION}) as pdf:
+        f=Figure(figsize=(8.27,11.69)); ax=f.add_axes([.09,.08,.82,.84]); ax.axis('off'); f.text(.09,.95,'FluvioRestore | Diagnostic exploratoire',fontsize=18,color='#123c43',weight='bold')
         f.text(.09,.92,p['nom'][:90],fontsize=12); f.text(.09,.89,f"Version {VERSION}  •  Q = {p['Q']:.3g} m³/s  •  D50 = {p['d50']:.3g} mm  •  Shields = {p['tc']:.3g}",fontsize=9)
         a,b=p['avant'],p['apres']; y=.83
         for name,s in [('Avant',a),('Après',b)]:
@@ -1563,7 +1567,7 @@ def science9(st,p):
         for name,s in [('Avant',p['avant']),('Après',p['apres'])]+list(variants.items()):fig.add_scatter(x=s.x,y=s.z,name=name,mode='lines')
         fig.update_layout(xaxis_title='Distance (m)',yaxis_title='Cote (m)',height=420);st.plotly_chart(fig,width='stretch');st.download_button('Exporter la comparaison CSV',tab.to_csv(index=False,sep=';'),'variantes.csv')
         if variants:
-            name=st.selectbox('Variante à sauvegarder en projet JSON',list(variants));st.download_button('Sauvegarder cette variante',project_bytes({**p,'apres':variants[name]}),'variante_hydrorestore.json','application/json')
+            name=st.selectbox('Variante à sauvegarder en projet JSON',list(variants));st.download_button('Sauvegarder cette variante',project_bytes({**p,'apres':variants[name]}),'variante_fluviorestore.json','application/json')
         st.caption('Profondeur hydraulique = section active / largeur active ; le rapport largeur/profondeur est un indicateur géométrique dépendant du débit, non un indice de qualité écologique.')
         st.caption('8 variantes maximum ; elles sont incluses dans la sauvegarde complète du projet. Changer le profil Avant réinitialise les variantes.')
 
@@ -1657,7 +1661,7 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
         if val:z.writestr('validation_v19/comparaison.xlsx',validation_excel19(val));z.writestr('validation_v19/appariements.csv',val[3][0].to_csv(index=False,sep=';'));z.writestr('validation_v19/statistiques.csv',val[3][1].to_csv(index=False,sep=';'))
         if state.get('benchmark19') is not None:
             b,d=state['benchmark19'];z.writestr('validation_v19/cas_reference.csv',b.to_csv(index=False,sep=';'));z.writestr('validation_v19/profils_reference.csv',d.to_csv(index=False,sep=';'))
-        z.writestr('LIRE.txt','HydroRestore V19 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        z.writestr('LIRE.txt','FluvioRestore V20 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -2926,9 +2930,9 @@ def gis_page(st,p,rev):
             else:st.info('Chaînages déjà identiques.')
         except Exception as e:st.error(str(e))
     st.caption('Cette opération invalide les résultats longitudinaux et nécessite de reconfirmer les repères du tronçon. Les altitudes et les pentes locales ne sont pas modifiées.')
-    st.subheader('4 · Exporter vers QGIS');st.download_button('GeoJSON WGS84 (axe, sections, positions)',gis_geojson(data,sections),'hydrorestore_sig.geojson','application/geo+json');st.download_button('Table des positions et PK CSV',tab.to_csv(index=False),'hydrorestore_positions.csv','text/csv')
+    st.subheader('4 · Exporter vers QGIS');st.download_button('GeoJSON WGS84 (axe, sections, positions)',gis_geojson(data,sections),'fluviorestore_sig.geojson','application/geo+json');st.download_button('Table des positions et PK CSV',tab.to_csv(index=False),'fluviorestore_positions.csv','text/csv')
     payload,count=gis_results(data,p,state)
-    if count:st.download_button('Résultats compatibles géoréférencés (GeoJSON)',payload,'hydrorestore_resultats_sig.geojson','application/geo+json')
+    if count:st.download_button('Résultats compatibles géoréférencés (GeoJSON)',payload,'fluviorestore_resultats_sig.geojson','application/geo+json')
     else:st.caption('Calculer le diagnostic du tronçon, les lignes d’eau ou l’hydromorphologie pour exporter les résultats géoréférencés.')
 
 
@@ -3000,7 +3004,7 @@ def create_project16(name,Q,d50,tc,mode,count=5,length=400.):
 
 def reset_project16(state,p,new_state):
     # Preserve navigation and user preference; remove old project-specific widgets/results.
-    keep={'hr_page','hr16_mode'}
+    keep={'hr_page','hr16_mode','fr20_language'}
     rev=int(state.get('rev6',0))+1
     # This function is called from a widget callback, before the next render.
     for k in list(state.keys()):
@@ -3443,7 +3447,7 @@ VALID19_COLS=VALID19_KEYS+['cote_m','usage']
 
 
 def benchmark19():
-    """Independent prismatic GVF ODE; analytic geometry, no calls to HydroRestore geometry in reference."""
+    """Independent prismatic GVF ODE; analytic geometry, no calls to FluvioRestore geometry in reference."""
     from scipy.integrate import solve_ivp
     b,m,n,S,Q,L,z0=8.,1.,.03,.001,20.,800.,100.
     def ap(y):return b*y+m*y*y,b+2*y*np.sqrt(1+m*m),b+2*m*y
@@ -3465,7 +3469,7 @@ def benchmark19():
         r=profile17(items,'avant',Q,cfg);pred=r['Cote eau (m)'].to_numpy(float);target=z0-S*xs+ref;err=pred-target
         ok=r['État'].eq('OK').all() and np.isfinite(err).all();maxerr=float(np.max(np.abs(err))) if ok else np.nan
         summary.append({'Cas':case,'Sections':count,'Pas (m)':L/(count-1),'Erreur max (m)':maxerr,'RMSE (m)':float(np.sqrt(np.mean(err**2))) if ok else np.nan,'Tolérance (m)':tol,'Réussi':bool(ok and maxerr<=tol)})
-        details.extend({'Cas':case,'PK (m)':x,'Référence (m)':t,'HydroRestore (m)':v,'Résidu (m)':e,'État':st} for x,t,v,e,st in zip(xs,target,pred,err,r['État']))
+        details.extend({'Cas':case,'PK (m)':x,'Référence (m)':t,'FluvioRestore (m)':v,'Résidu (m)':e,'État':st} for x,t,v,e,st in zip(xs,target,pred,err,r['État']))
     return pd.DataFrame(summary),pd.DataFrame(details)
 
 
@@ -3557,3 +3561,49 @@ def report_validation19(pdf,p,state):
         f.text(.09,y,f"Contrôles appariés : {s['Contrôles appariés']}/{s['Contrôles attendus']} ; RMSE = {s['RMSE (m)']:.4g} m ; biais = {s['Biais (m)']:.4g} m",fontsize=10);y-=.06
     f.text(.09,y,'Limites',fontsize=11,weight='bold');y-=.03
     f.text(.09,y,'\n'.join(textwrap.wrap(VALID19_LIMITS,100)),fontsize=9,va='top',linespacing=1.5);pdf.savefig(f)
+
+
+# --- V20 : identité, exemples, exports à la demande ---
+def example20(kind):
+    if kind=='section':
+        return create_project16('Exemple fictif – restauration d’une section',20.,20.,.045,'section')
+    if kind=='troncon':
+        p=make_default_project18();p['nom']='Exemple fictif – restauration d’un tronçon de 400 m'
+        tr={'sections':demo_troncon(),'source':'Tronçon fictif de démonstration','reference':'Repère fictif commun (m)','aligned':True}
+        return p,{'troncon11':tr,'config17saved':(reach_geometry_id(tr),config17(tr['sections'],{'mode':'cote','stage':101.7})),'metadata10':{'Origine et date des levés':'Géométries fictives de démonstration ; aucun levé réel.'}}
+    raise ValueError('Exemple inconnu.')
+
+
+def export_key20(p,state,hyd=None,source='',aligned=False):
+    import pickle
+    # Hash only project and results affecting the export, not unrelated widgets.
+    # No pickle is read from users or external sources.
+    relevant=('calreport10','mcreport10','tr11result','gvf12result','hm13result','result17','result18','result19','benchmark19','gis15stations')
+    h=hashlib.sha256(workspace_bytes(p,state))
+    h.update(pickle.dumps((source,bool(aligned),hyd,tuple(state.get(k) for k in relevant)),protocol=4))
+    return h.hexdigest()
+
+
+def v20_tests():
+    out=[]
+    def ck(name,v):out.append({'Test':'V20 : '+name,'Réussi':bool(v)})
+    for kind in ('section','troncon'):
+        p,state=example20(kind);raw=workspace_bytes(p,state);d=json.loads(raw)
+        q,s=read_workspace(raw)
+        ck('exemple '+kind+' : aller-retour',p==q and ('troncon11' in s)==(kind=='troncon'))
+        ck('identité '+kind,d['application']=='FluvioRestore' and d['version']=='20.0')
+        d['version']='19.0';d.pop('application');d['project'].pop('application');d['project']['version']='19.0'
+        q,s=read_workspace(json.dumps(d).encode());ck('archive ancienne '+kind,q==p)
+    p,state=example20('section');key=export_key20(p,state)
+    ck('signature stable',key==export_key20(p,state))
+    ck('signature sensible au débit',key!=export_key20(dict(p,Q=21.),state))
+    ck('signature sensible aux options',key!=export_key20(p,state,aligned=True))
+    ck('signature sensible aux résultats',key!=export_key20(p,{'benchmark19':(pd.DataFrame({'a':[1]}),pd.DataFrame())}))
+    ck('widgets hors signature',key==export_key20(p,{'fr20_language':'English','hr_page':'Documentation'}))
+    try:read_workspace(b'[]');ck('JSON non objet refusé',False)
+    except ValueError:ck('JSON non objet refusé',True)
+    old={'fr20_language':'English','hr16_mode':'Expert','rev6':1};reset_project16(old,p,state);ck('langue conservée à la création',old['fr20_language']=='English')
+    return pd.DataFrame(out)
+
+
+def all_tests20():return pd.concat([all_tests19(),v20_tests()],ignore_index=True)
