@@ -1,4 +1,4 @@
-"""FluvioRestore V26 – noyau scientifique. Nom de module historique conservé."""
+"""FluvioRestore V27 – noyau scientifique. Nom de module historique conservé."""
 from dataclasses import dataclass, replace, asdict
 import numpy as np
 import pandas as pd
@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '26.0'
+VERSION = '27.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -907,6 +907,8 @@ def workspace_bytes(p,state):
     if tr and journal and journal[0]==reach_geometry_id(tr):archive['morphologie25']=journal[1]
     annex=state.get('annex26saved')
     if tr and annex and annex[0]==reach_geometry_id(tr):archive['annexe26']=annex26_config(tr,annex[1])
+    sed27=state.get('config27saved')
+    if tr and sed27 and sed27[0]==reach_geometry_id(tr):archive['sediment27']=config27(tr,sed27[1])
     return json.dumps(archive,ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -959,6 +961,9 @@ def read_workspace(raw):
     if 'annexe26' in data:
         if 'troncon11' not in state:raise ValueError('Annexe V26 sans tronçon.')
         tr=state['troncon11'];state['annex26saved']=(reach_geometry_id(tr),annex26_config(tr,data['annexe26']))
+    if 'sediment27' in data:
+        if 'troncon11' not in state:raise ValueError('Bilan V27 sans tronçon.')
+        tr=state['troncon11'];state['config27saved']=(reach_geometry_id(tr),config27(tr,data['sediment27']))
     return p,state
 
 
@@ -1052,6 +1057,7 @@ def report_pdf(p,df,hyd=None,source="",aligned=False,science=None,state=None):
         if state is not None:
             report_long14(pdf,p,state)
             report_validation19(pdf,p,state)
+            report_sediment27(pdf,state)
     return buf.getvalue()
 
 
@@ -1709,7 +1715,11 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
             if state.get('gis15') is not None:
                 try:z.writestr('annexes_v26/reperes.geojson',annex26_geojson(tr,state['gis15'],design23_current(state),record))
                 except (ValueError,TypeError,KeyError):pass
-        z.writestr('LIRE.txt','FluvioRestore V26 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
+        sediment=current27(state)
+        if sediment:
+            _,record,rows,summary,hyd27,cfg=sediment
+            z.writestr('sediments_v27/bilan.xlsx',export27(record,rows,summary,hyd27,cfg));z.writestr('sediments_v27/biefs.csv',rows.to_csv(index=False));z.writestr('sediments_v27/bilan_global.csv',summary.to_csv(index=False));z.writestr('sediments_v27/LIRE.txt',LIMITS27)
+        z.writestr('LIRE.txt','FluvioRestore V27 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
 
 
@@ -3626,7 +3636,7 @@ def export_key20(p,state,hyd=None,source='',aligned=False):
     import pickle
     # Hash only project and results affecting the export, not unrelated widgets.
     # No pickle is read from users or external sources.
-    relevant=('calreport10','mcreport10','tr11result','gvf12result','hm13result','result17','result18','result19','benchmark19','gis15stations','annex26result')
+    relevant=('calreport10','mcreport10','tr11result','gvf12result','hm13result','result17','result18','result19','benchmark19','gis15stations','annex26result','result27')
     h=hashlib.sha256(workspace_bytes(p,state))
     h.update(pickle.dumps((source,bool(aligned),hyd,tuple(state.get(k) for k in relevant)),protocol=4))
     return h.hexdigest()
@@ -4165,7 +4175,7 @@ def morph25_commit(state,result):
 
 
 def morph25_invalidate(state):
-    for k in ('tr11result','gvf12result','hm13result','result17','result18','result19','hyd23result','mesh24result','mesh24download','report20','zip20','morph25preview'):state.pop(k,None)
+    for k in ('tr11result','gvf12result','hm13result','result17','result18','result19','hyd23result','mesh24result','mesh24download','report20','zip20','morph25preview','annex26result','result27'):state.pop(k,None)
 
 
 def morph25_undo(state):
@@ -4350,7 +4360,9 @@ def annex26_current(state):
     try:
         sig,record,qs,cfg,uses_raw,*_=result;gid=reach_geometry_id(tr)
         if saved[0]!=gid or saved[1]!=record:return None
-        config=state.get('config17saved');current=config[1] if config and config[0]==gid else {}
+        config=state.get('config17saved')
+        if config and config[0]!=gid:return None
+        current=config[1] if config else {}
         if current!=cfg:return None
         raw=state.get('rawhyd10') if uses_raw else None
         if uses_raw and raw is None:return None
@@ -4358,3 +4370,146 @@ def annex26_current(state):
         expected=annex26_signature(tr,state.get('gis15'),design23_current(state),record,qs,cfg,raw)
         return result if expected==sig else None
     except (ValueError,TypeError,KeyError):return None
+
+# V27 — bilan de masse sédimentaire à hydraulique figée, par bief.
+LIMITS27 = ('Scénario exploratoire de charriage monodisperse, hydraulique permanente figée pendant un événement. '
+            'Capacité à la section aval du bief (MPM ou Wong-Parker), ajustement instantané du flux, '
+            'épaisseur équivalente sur la largeur mouillée moyenne du lit mineur. '
+            'Aucune rétroaction hydraulique, granulométrie évolutive, cohésion, transport en suspension, '
+            'érosion latérale, échange avec les annexes ou calcul morphodynamique 2D. '
+            'Les variations de fond ne sont pas appliquées au projet. Ne pas extrapoler à plusieurs événements.')
+SED27_COLS=['Scénario','Amont','Aval','D50_mm','Fraction_grains','Porosite','Epaisseur_erodable_m','Apport_lateral_kg_s']
+
+def defaults27(tr,d50=20.):
+    ss=validate_troncon(tr['sections']);return pd.DataFrame([[w,a['section'],b['section'],float(np.clip(d50,2,64)),1.,.35,.2,0.] for w in ('Avant','Après') for a,b in zip(ss,ss[1:])],columns=SED27_COLS)
+
+def config27(tr,record):
+    q,dt,rho,load=map(float,(record['q'],record['hours'],record['rho'],record['upstream']))
+    law=str(record['law']);confirmed=record.get('confirmed',False)
+    if not np.isfinite([q,dt,rho,load]).all() or not (0<q<=10000 and .001<=dt<=720 and 1000<rho<=5000 and 0<=load<=1e5):raise ValueError('Débit, durée (0,001–720 h), densité ou apport amont hors limites.')
+    if law not in ('MPM','MPM-WP') or not isinstance(confirmed,(bool,np.bool_)):raise ValueError('Loi de charriage ou confirmation invalide.')
+    d=pd.DataFrame(record['cells']);ref=defaults27(tr)
+    if not set(SED27_COLS)<=set(d.columns) or len(d)!=len(ref):raise ValueError('Un réglage par bief et scénario est requis.')
+    ids=SED27_COLS[:3];d=d[SED27_COLS].copy()
+    if d.duplicated(ids).any() or set(map(tuple,d[ids].to_numpy()))!=set(map(tuple,ref[ids].to_numpy())):raise ValueError('Identifiants des biefs invalides.')
+    nums=SED27_COLS[3:];d[nums]=d[nums].apply(pd.to_numeric,errors='raise');v=d[nums].to_numpy(float)
+    if not np.isfinite(v).all() or not(d.D50_mm.between(2,64).all() and d.Fraction_grains.between(0,1).all() and d.Porosite.between(0,.8).all() and d.Epaisseur_erodable_m.between(0,10).all() and d.Apport_lateral_kg_s.between(0,1e5).all()):raise ValueError('D50 2–64 mm, fraction 0–1, porosité 0–0,8, épaisseur 0–10 m, apport positif ou nul.')
+    d=ref[ids].merge(d,on=ids,validate='one_to_one')
+    return dict(q=q,hours=dt,rho=rho,upstream=load,law=law,confirmed=bool(confirmed),cells=d.to_dict('records'))
+
+def mass27(inflow,lateral,capacity,dt,area,porosity,rho,thickness):
+    vals=np.asarray([inflow,lateral,capacity,dt,area,porosity,rho,thickness],float)
+    if not np.isfinite(vals).all() or min(inflow,lateral,capacity,thickness)<0 or min(dt,area,rho)<=0 or not 0<=porosity<1:raise ValueError('Bilan de masse : paramètres invalides.')
+    supply=inflow+lateral;bulk_density=rho*(1-porosity);available=area*thickness*bulk_density
+    out=min(capacity,supply+available/dt);storage=(supply-out)*dt;vol=storage/bulk_density;dz=vol/area
+    return out,storage,vol,dz,available
+
+def run27(tr,geo,design,record,cfg=None,progress=None):
+    r=config27(tr,record)
+    if not r['confirmed']:raise ValueError('Confirmer un fond non cohésif compatible avec la loi de charriage et le D50 représentatif.')
+    before,after,cfg=annex26_settings(tr,geo,design,cfg);dt=r['hours']*3600;cells=pd.DataFrame(r['cells']);rows=[];summaries=[];hyds=[]
+    for i,(label,ss,w) in enumerate([('Avant',before,'avant'),('Après',after,'apres')]):
+        h=profile17(ss,w,r['q'],cfg);hyds.append(h)
+        if not h['État'].eq('OK').all():raise ValueError(label+' : hydraulique non résolue sur toutes les sections. Aucun bilan partiel n’est calculé.')
+        h=h.set_index('Section');incoming=r['upstream'];rr=[]
+        for a,b in zip(ss,ss[1:]):
+            c=cells[(cells.Scénario==label)&(cells.Amont==a['section'])&(cells.Aval==b['section'])].iloc[0];grain={'D16 (mm)':c.D50_mm,'D50 (mm)':c.D50_mm,'D84 (mm)':c.D50_mm,'rho_s':r['rho'],'theta_c':.047 if r['law']=='MPM' else .0495,'fraction_grains':c.Fraction_grains,'loi':r['law'],'non_cohesif':True}
+            mm=[];dep=[]
+            for s in (a,b):
+                hr=h.loc[s['section']];m,parts=sed18_section(s[w],float(hr['Cote eau (m)']),float(hr['Débit (m³/s)']),cfg['zones'].get(s['section']+'|'+w,()),cfg['factor'],cfg['weighted'],grain,(.2,1.5,.2,1.))
+                if m['État transport']!='OK' or not np.isfinite(m['Capacité (kg/s)']):raise ValueError('Capacité non calculable : '+s['section'])
+                mm.append(m);dep.append(sum(x['Section active (m²)'] for x in parts if x['Zone']=='Lit mineur')/m['Largeur mineure active (m)'])
+            L=b['pk_m']-a['pk_m'];B=(mm[0]['Largeur mineure active (m)']+mm[1]['Largeur mineure active (m)'])/2;A=L*B;capacity=mm[1]['Capacité (kg/s)'];lateral=float(c.Apport_lateral_kg_s)
+            out,storage,volume,dz,available=mass27(incoming,lateral,capacity,dt,A,c.Porosite,r['rho'],c.Epaisseur_erodable_m);relative=abs(dz)/min(dep)
+            rr.append(dict(Scénario=label,Amont=a['section'],Aval=b['section'],**{'PK amont (m)':a['pk_m'],'PK aval (m)':b['pk_m'],'Longueur (m)':L,'Largeur active moyenne (m)':B,'Surface équivalente (m²)':A,'Fond amont (m)':min(a[w].z),'Fond aval (m)':min(b[w].z),'Capacité aval (kg/s)':capacity,'Flux entrant (kg/s)':incoming,'Apport latéral (kg/s)':lateral,'Flux sortant (kg/s)':out,'Stock disponible (kg)':available,'Stock net (kg)':storage,'Volume net (m³)':volume,'Épaisseur équivalente (m)':dz,'Profondeur moyenne mineure min. (m)':min(dep),'Variation / profondeur':relative,'Alerte': 'Variation > 20 % de la profondeur : hydraulique figée peu crédible' if relative>.2 else '—','Érosion limitée':bool(out<capacity-1e-10*max(1,capacity)),'Résidu masse (kg)':(incoming+lateral-out)*dt-storage}))
+            incoming=out
+        d=pd.DataFrame(rr);up=r['upstream']*dt;lat=d['Apport latéral (kg/s)'].sum()*dt;end=incoming*dt;stock=d['Stock net (kg)'].sum();res=up+lat-end-stock
+        if abs(res)>1e-8*max(1,abs(up)+abs(lat)+abs(end)+abs(stock)):raise RuntimeError('Bilan de masse non conservatif.')
+        summaries.append({'Scénario':label,'Entrée amont (kg)':up,'Apports latéraux (kg)':lat,'Sortie aval (kg)':end,'Masse érodée (kg)':-d['Stock net (kg)'].clip(upper=0).sum(),'Masse déposée (kg)':d['Stock net (kg)'].clip(lower=0).sum(),'Stock net (kg)':stock,'Déblai potentiel (m³)':-d['Volume net (m³)'].clip(upper=0).sum(),'Dépôt potentiel (m³)':d['Volume net (m³)'].clip(lower=0).sum(),'Résidu global (kg)':res,'Biefs en alerte':int((d['Variation / profondeur']>.2).sum())});rows.extend(rr)
+        if progress:progress((i+1)/2)
+    return pd.DataFrame(rows),pd.DataFrame(summaries),pd.concat(hyds,ignore_index=True)
+
+def signature27(tr,geo,design,r,cfg):
+    return hashlib.sha256(json.dumps([reach_geometry_id(tr),geo,design,config27(tr,r),config17(tr['sections'],cfg or {})],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+def current27(state):
+    tr=state.get('troncon11');v=state.get('result27');s=state.get('config27saved')
+    if not tr or not v or not s:return None
+    try:
+        gid=reach_geometry_id(tr);cfg=state.get('config17saved');design=design23_current(state)
+        if s[0]!=gid or (cfg and cfg[0]!=gid) or (state.get('design23') and not design):return None
+        return v if v[0]==signature27(tr,state.get('gis15'),design,s[1],cfg[1] if cfg else {}) else None
+    except (ValueError,TypeError,KeyError):return None
+
+def fig27(rows):
+    fig=make_subplots(rows=2,cols=1,shared_xaxes=True,subplot_titles=('Flux de charriage sortant','Épaisseur équivalente du lit (dépôt + / érosion −)'))
+    for w,col in [('Avant','#087BA5'),('Après','#648D3D')]:
+        d=rows[rows.Scénario==w];x=(d['PK amont (m)']+d['PK aval (m)'])/2;span=d['Longueur (m)'];fig.add_trace(go.Scatter(x=d['PK aval (m)'],y=d['Flux sortant (kg/s)'],name=w,line=dict(color=col),mode='lines+markers'),row=1,col=1);fig.add_trace(go.Scatter(x=d['PK aval (m)'],y=d['Capacité aval (kg/s)'],name='Capacité '+w,line=dict(color=col,dash='dot'),mode='lines+markers'),row=1,col=1);fig.add_trace(go.Bar(x=x,y=d['Épaisseur équivalente (m)'],width=span*.93,name=w,marker_color=col,opacity=.65,showlegend=False),row=2,col=1)
+    fig.update_yaxes(title_text='kg/s',row=1,col=1);fig.update_yaxes(title_text='m',row=2,col=1);fig.update_xaxes(title_text='Chaînage propre au scénario (m)',row=2,col=1);fig.update_layout(height=620,barmode='overlay');return fig
+
+def view27(tr,geo,design,rows,terrain=False,ex=5.):
+    # 3D lines show equivalent cell change, not a deformed terrain. Optional actual V24 corridor for context.
+    fig=make_subplots(rows=1,cols=2,specs=[[{'type':'scene'},{'type':'scene'}]],subplot_titles=['Avant restauration','Après restauration'])
+    axes=None;meshes=None
+    if geo:
+        geo,r,m=geometry24_inputs(tr,geo,design);_,_,fwd,_=gis_projection(geo['axis']);axes=[]
+        for axis in (r['base'],r['axis']):
+            xy=np.column_stack(fwd.transform(*np.asarray(axis).T));axes.append((xy,np.r_[0,np.cumsum(np.linalg.norm(np.diff(xy,axis=0),axis=1))]))
+        if terrain:meshes,_=build24(tr,geo,design,resolution=45)
+    maxdz=max(.001,rows['Épaisseur équivalente (m)'].abs().max())
+    for i,w in enumerate(('Avant','Après'),1):
+        d=rows[rows.Scénario==w];p0=d['PK amont (m)'].min();p1=d['PK aval (m)'].max()
+        if meshes:
+            me=meshes[i-1];v=me['vertices'];f=me['faces'];fig.add_trace(go.Mesh3d(x=v[:,0],y=v[:,1],z=v[:,2],i=f[:,0],j=f[:,1],k=f[:,2],color='#a5afa0',opacity=.28,name='Terrain interpolé V24',showlegend=i==1,hoverinfo='skip'),row=1,col=i)
+        for _,r in d.iterrows():
+            pk=np.linspace(r['PK amont (m)'],r['PK aval (m)'],24);z=np.linspace(r['Fond amont (m)'],r['Fond aval (m)'],24);dz=r['Épaisseur équivalente (m)']
+            if axes:
+                xy,cum=axes[i-1];k=(pk-p0)/(p1-p0)*cum[-1];x,y=[np.interp(k,cum,xy[:,j]) for j in (0,1)]
+            else:x,y=pk,np.zeros_like(pk)
+            fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode='lines',line=dict(color='#74868a',width=4,dash='dash'),showlegend=False,name='Fond de référence',hoverinfo='skip'),row=1,col=i)
+            fig.add_trace(go.Scatter3d(x=x,y=y,z=z+dz,mode='lines',line=dict(color='#ac4f35' if dz< -1e-9 else '#16877c' if dz>1e-9 else '#809196',width=8),name=r.Amont+' → '+r.Aval,showlegend=False,hovertemplate=f'{r.Amont} → {r.Aval}<br>Δz équivalent : {dz:+.3f} m<extra></extra>'),row=1,col=i)
+        scene=dict(xaxis_title='X (m)' if axes else 'PK (m)',yaxis_title='Y (m)',zaxis_title='Cote (m)',aspectmode='manual',aspectratio=dict(x=1,y=.55 if axes else .15,z=min(1.,.045*ex)),camera=dict(eye=dict(x=1.5,y=1.5,z=.9)))
+        fig.update_layout(**{('scene' if i==1 else 'scene2'):scene})
+    # Same ranges and aspect for both scenes; visual magnification only.
+    pts=np.concatenate([np.column_stack([np.asarray(t.x,float),np.asarray(t.y,float),np.asarray(t.z,float)]) for t in fig.data]);lo=pts.min(axis=0);hi=pts.max(axis=0);span=np.maximum(hi-lo,[1.,1.,.05]);pad=span*.06;aspect=span.copy();aspect[2]*=float(ex);aspect/=aspect.max()
+    for key in ('scene','scene2'):
+        fig.layout[key].update(xaxis_range=[lo[0]-pad[0],hi[0]+pad[0]],yaxis_range=[lo[1]-pad[1],hi[1]+pad[1]],zaxis_range=[lo[2]-pad[2],hi[2]+pad[2]],aspectmode='manual',aspectratio=dict(x=aspect[0],y=aspect[1],z=aspect[2]))
+    fig.update_layout(height=600,title='Évolution équivalente du fond par bief · rouge : érosion / vert : dépôt',margin=dict(l=0,r=0,b=0,t=90));return fig
+
+def export27(record,rows,summary,hyd,cfg=None):
+    buf=io.BytesIO()
+    with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        pd.DataFrame([ {k:v for k,v in record.items() if k!='cells'} ]).to_excel(w,sheet_name='Événement',index=False);pd.DataFrame(record['cells']).to_excel(w,sheet_name='Réglages biefs',index=False);rows.to_excel(w,sheet_name='Bilan biefs',index=False);summary.to_excel(w,sheet_name='Bilan global',index=False);hyd.to_excel(w,sheet_name='Hydraulique',index=False);pd.DataFrame([{'Limites':LIMITS27,'Référence':'https://www.hec.usace.army.mil/confluence/rasdocs/rassed1d/1d-sediment-transport-technical-reference-manual/sediment-continuity','Réglages hydrauliques':json.dumps(cfg or {},ensure_ascii=False)}]).to_excel(w,sheet_name='Hypothèses',index=False)
+    return buf.getvalue()
+
+def v27_tests():
+    checks=[]
+    def ck(n,v):checks.append({'Test':'V27 : '+n,'Réussi':bool(v)})
+    a=mass27(1,0,2,100,10,.5,2000,1);ck('érosion et unités',np.allclose(a[:4],[2,-100,-.1,-.01]));b=mass27(2,1,1,100,10,.5,2000,1);ck('dépôt et apport',np.allclose(b[:4],[1,200,.2,.02]));c=mass27(0,0,2,100,10,.5,2000,.001);ck('stock érodable limité',np.isclose(c[3],-.001));ck('fond non érodable',mass27(0,0,2,100,10,.5,2000,0)[0]==0);ck('équilibre',mass27(2,0,2,100,10,.5,2000,1)[1]==0)
+    p,s=territory22_example();tr=s['troncon11'];g=s['gis15'];r=config27(tr,dict(q=30,hours=1,rho=2650,upstream=.05,law='MPM-WP',confirmed=True,cells=defaults27(tr,5).to_dict('records')));d,t,h=run27(tr,g,None,r);ck('huit biefs',len(d)==8);ck('hydraulique complète',len(h)==10 and h['État'].eq('OK').all());ck('masse globale',np.allclose(t['Résidu global (kg)'],0,atol=1e-7));ck('masse locale',np.allclose(d['Résidu masse (kg)'],0));ck('continuité des flux',all(np.allclose(x['Flux entrant (kg/s)'].iloc[1:],x['Flux sortant (kg/s)'].iloc[:-1]) for _,x in d.groupby('Scénario',sort=False)));ck('limite du stock',(-d['Épaisseur équivalente (m)']<=.2+1e-10).all());ck('Excel',export27(r,d,t,h)[:2]==b'PK');ck('graphique',len(fig27(d).data)==6);ck('3D',len(view27(tr,g,None,d).data)==16)
+    s.pop('config17saved',None);s['config27saved']=(reach_geometry_id(tr),r);s['result27']=(signature27(tr,g,None,r,{}),r,d,t,h,{})
+    ck('résultat valide',current27(s) is not None);ck('JSON',read_workspace(workspace_bytes(p,s))[1]['config27saved'][1]==r);s['config27saved']=(reach_geometry_id(tr),dict(r,hours=2));ck('résultat périmé',current27(s) is None)
+    for name,bad in [('confirmation requise',dict(r,confirmed=False)),('durée invalide',dict(r,hours=0)),('stock négatif',dict(r,cells=[dict(x,Epaisseur_erodable_m=-1) for x in r['cells']]))]:
+        try:run27(tr,g,None,bad);ck(name,False)
+        except ValueError:ck(name,True)
+    return pd.DataFrame(checks)
+
+def all_tests27():return pd.concat([all_tests26(),v27_tests()],ignore_index=True)
+
+
+def report_sediment27(pdf,state):
+    v=current27(state)
+    if not v:return
+    from matplotlib.figure import Figure
+    import textwrap
+    _,r,rows,summary,hyd,cfg=v
+    f=Figure(figsize=(8.27,11.69));f.text(.09,.95,'Bilan sédimentaire exploratoire | V27',fontsize=17,weight='bold',color='#06464B');f.text(.09,.91,f"Q amont = {r['q']:g} m³/s · durée = {r['hours']:g} h · loi {r['law']} · apport amont = {r['upstream']:g} kg/s",fontsize=9)
+    a=f.add_axes([.09,.69,.82,.16]);a.axis('off');names=['Déblai potentiel (m³)','Dépôt potentiel (m³)','Stock net (kg)','Résidu global (kg)'];t=a.table(cellText=[[n,*[f'{x:.4g}' for x in summary[n]]] for n in names],colLabels=['Indicateur','Avant','Après'],cellLoc='left',colWidths=[.6,.2,.2],bbox=[0,0,1,1]);t.auto_set_font_size(False);t.set_fontsize(9)
+    for (i,j),cell in t.get_celld().items():
+        cell.set_edgecolor('#dbe3e5');cell.set_facecolor('#06464B' if i==0 else '#f5f7f6');cell.get_text().set_color('white' if i==0 else '#17343b')
+    ax=f.add_axes([.15,.42,.71,.21]);
+    for w,col in [('Avant','#087BA5'),('Après','#648D3D')]:
+        d=rows[rows.Scénario==w];ax.plot((d['PK amont (m)']+d['PK aval (m)'])/2,d['Épaisseur équivalente (m)'],marker='o',label=w,color=col)
+    ax.axhline(0,color='#879397',lw=1);ax.set(xlabel='Chaînage du scénario (m)',ylabel='Épaisseur équivalente (m)');ax.legend(fontsize=8);ax.grid(alpha=.2)
+    f.text(.09,.34,'Hypothèses et limites',fontsize=11,weight='bold');f.text(.09,.31,'\n'.join(textwrap.wrap(LIMITS27,100)),fontsize=9,va='top',linespacing=1.5)
+    f.text(.09,.12,'Alerte : '+str(int(summary['Biefs en alerte'].sum()))+' bief(s)-scénario(s) avec variation > 20 % de la profondeur locale.',fontsize=9);pdf.savefig(f)
