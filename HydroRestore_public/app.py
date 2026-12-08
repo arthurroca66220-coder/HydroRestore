@@ -1632,8 +1632,10 @@ def context291(st,p,page,go_to):
         st.caption('PÉRIMÈTRE : section locale indépendante du tronçon. Les modifications ne sont pas automatiquement transférées.')
     if desc:
         st.caption(desc[0])
+        # V32 : l'action suivante doit rester visible sans ouvrir l'aide.
+        st.button(desc[3],key='help291_'+page,on_click=go_to,args=(desc[2],))
         with st.expander('Comment utiliser cet outil ?',expanded=False):
-            st.markdown('**'+desc[0]+'**');st.write(desc[1]);st.button(desc[3],key='help291_'+page,on_click=go_to,args=(desc[2],))
+            st.markdown('**'+desc[0]+'**');st.write(desc[1])
             if page in FICHES31:
                 _,_,inputs,steps,limits=FICHES31[page];st.caption('Données et unités : '+inputs);st.caption('Contrôle : '+limits)
                 st.caption('Exemple : '+LESSONS32[page][1]);st.caption('Étape suivante : '+LESSONS32[page][3])
