@@ -625,7 +625,7 @@ import io
 import json
 from datetime import date
 
-VERSION = '31.0'
+VERSION = '32.0'
 BRAND = 'FluvioRestore'
 PUBLIC_URL = 'https://fluviorestore.streamlit.app'
 CREATOR = 'Arthur ROCA'
@@ -1771,7 +1771,7 @@ def export_zip10(p,state,df,hyd=None,source='',aligned=False):
             z.writestr('sediments_v27/bilan.xlsx',export27(record,rows,summary,hyd27,cfg));z.writestr('sediments_v27/biefs.csv',rows.to_csv(index=False));z.writestr('sediments_v27/bilan_global.csv',summary.to_csv(index=False));z.writestr('sediments_v27/LIRE.txt',LIMITS27)
         assessment=current28(state)
         if assessment:
-            _,record,result=assessment;z.writestr('evaluation_v28/diagnostic.xlsx',export28(record,result));z.writestr('evaluation_v28/indicateurs.csv',result[0].to_csv(index=False));z.writestr('evaluation_v28/LIRE.txt',LIMITS28)
+            _,record,result=assessment;z.writestr('evaluation_v28/diagnostic.xlsx',export28(record,result,state));z.writestr('evaluation_v28/indicateurs.csv',annotated28_32(result[0],state,record).to_csv(index=False));z.writestr('evaluation_v28/LIRE.txt',LIMITS28)
         if state.get('network29',{}).get('edges'):z.writestr('reseau_v29/reseau.zip',export29(state['network29']))
         z.writestr('LIRE.txt','FluvioRestore V29 — résultats exploratoires. Les profils fictifs et mesures synthétiques ne sont pas des données terrain. Le JSON conserve les données brutes et les variantes ; recalculer les analyses après ouverture. '+LIMITS+' '+GVF_LIMITS)
     return buf.getvalue()
@@ -2114,12 +2114,13 @@ def troncon_page(st,p,rev):
         provenance=st.selectbox('Nature des données importées',['Non vérifiées','Fictives / estimées','Levé déclaré (non vérifié)'],key='tr31source')
         st.caption('Le réimport remplace les profils du tronçon, retire le lien SIG et nécessite de confirmer à nouveau le référentiel. Sauvegardez le projet si nécessaire.')
         c1,c2=st.columns(2)
-        if c1.button('Charger le CSV',disabled=file is None,key='tr11load'):
+        sig_confirm=st.checkbox('Je confirme le retrait de l’axe SIG et du tracé projeté associés',key='tr32confirm') if state.get('gis15') or state.get('design23') else True
+        if c1.button('Charger le CSV',disabled=file is None or not sig_confirm,key='tr11load'):
             try:
-                state.troncon11=dict(sections=read_troncon_csv(file.getvalue()),source=(provenance+' · '+file.name)[:200],reference='',aligned=False);state.pop('gis15',None);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
+                replace_reach32(state,read_troncon_csv(file.getvalue()),(provenance+' · '+file.name)[:200]);st.rerun()
             except Exception as e:st.error('Import refusé : '+str(e))
-        if c2.button('Recharger la démonstration',key='tr11demo'):
-            state.troncon11=dict(sections=demo_troncon(),source='Tronçon fictif de démonstration',reference='Repère fictif commun (m)',aligned=True);state.pop('gis15',None);state.pop('tr11result',None);state.pop('gvf12result',None);state.rev6+=1;st.rerun()
+        if c2.button('Recharger la démonstration',key='tr11demo',disabled=not sig_confirm):
+            replace_reach32(state,demo_troncon(),'Tronçon fictif de démonstration','Repère fictif commun (m)',True);st.rerun()
     st.caption('Source : '+data['source'])
     with st.expander('Contrôle des PK et pentes entre sections'):
         checks=[]
@@ -3084,7 +3085,9 @@ def v15_tests():
 UPLOAD_LIMIT16=12_000_000
 
 def guarded_upload16(st,label,*args,**kwargs):
-    kwargs.setdefault('help','Limite métier : 12 000 000 octets (12 Mo), même si le transport Streamlit annonce une capacité supérieure.')
+    kwargs.setdefault('help','Limite exacte : 12 000 000 octets (12 Mo décimaux). La limite technique du sélecteur peut être exprimée en MiB ; le contrôle métier reste prioritaire.')
+    import inspect
+    if 'max_upload_size' in inspect.signature(st.file_uploader).parameters:kwargs.setdefault('max_upload_size',12)
     f=st.file_uploader(label+' · 12 Mo max.',*args,**kwargs)
     if f is not None and f.size>UPLOAD_LIMIT16:
         st.error('Fichier trop volumineux : 12 Mo maximum avant analyse.')
@@ -4159,7 +4162,7 @@ def mesh24_export(meshes,hyd,geo,design,Q,stage,settings,resolution,use_boundary
     """Export des sommets et faces (indices 0-based), coordonnées métriques du repère local."""
     _,_,fwd,_=gis_projection(geo['axis']);buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-        meta=dict(version=VERSION,projection_wkt=fwd.target_crs.to_wkt(),origin='Projection azimutale équidistante centrée sur l’axe initial',index_faces=0,Q_amont_m3s=Q,cote_aval_m=stage,condition_aval=(settings.get("mode","normal") if use_boundary else "cote imposée" if stage is not None else "terrain seul"),reglages=settings,resolution=resolution,source_axe=geo.get('source'),axe_fictif=geo.get('fictif'),limites=LIMITS24)
+        meta=dict(version=VERSION,projection_wkt=fwd.target_crs.to_wkt(),origin='Projection azimutale équidistante centrée sur l’axe initial',index_faces=0,Q_amont_m3s=Q,cote_aval_m=active_boundary32(settings,stage,use_boundary).get('stage'),condition_aval=((settings or {}).get("mode","normal") if use_boundary else "cote imposée" if stage is not None else "terrain seul"),reglages=active_boundary32(settings,stage,use_boundary),reglages_memorises=settings,resolution=resolution,source_axe=geo.get('source'),axe_fictif=geo.get('fictif'),limites=LIMITS24)
         z.writestr('metadata.json',json.dumps(meta,ensure_ascii=False,indent=2,allow_nan=False));z.writestr('LIRE.txt',LIMITS24+'\nIndices des faces à partir de zéro, unités m. Les deux maillages ne représentent pas le terrain hors du corridor.')
         if design:z.writestr('axes.geojson',design23_geojson(geo,design))
         for label,m in zip(('avant','apres'),meshes):
@@ -4723,9 +4726,12 @@ def fig28(result):
     f.update_layout(height=470,legend=dict(orientation='h'),margin=dict(l=40,r=20,t=70,b=30));return f
 
 
-def export28(record,result):
+def export28(record,result,state=None):
     buf=io.BytesIO();rows,details,hyd,notes=result
     with pd.ExcelWriter(buf,engine='openpyxl') as w:
+        if state is not None:
+            rows=annotated28_32(rows,state,record);details=annotated28_32(details,state,record);hyd=annotated28_32(hyd,state,record)
+            pd.DataFrame([{'Champ':k,'Valeur':json.dumps(v,ensure_ascii=False)} for k,v in provenance28_32(state,record).items()]).to_excel(w,sheet_name='Provenance',index=False)
         rows.to_excel(w,sheet_name='Indicateurs',index=False);details.to_excel(w,sheet_name='Sections',index=False);hyd.to_excel(w,sheet_name='Hydraulique',index=False);pd.DataFrame({'Hypothèses':[LIMITS28,*notes],'Paramètres':[json.dumps(record,ensure_ascii=False)]+['']*len(notes)}).to_excel(w,sheet_name='Hypothèses',index=False)
     return buf.getvalue()
 
@@ -5270,3 +5276,96 @@ def build_id31():
         sha=subprocess.run(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parent,capture_output=True,text=True,timeout=2,check=True).stdout.strip()
         return sha if re.fullmatch(r'[0-9a-f]{40}',sha) else 'non disponible'
     except (OSError,subprocess.SubprocessError):return 'non disponible'
+
+# --- V32 : état, traçabilité et restitution ; solveurs inchangés ---
+def bilan_status32(state):
+    tr=state.get('troncon11');saved=state.get('config17saved')
+    if tr and saved and saved[0]!=reach_geometry_id(tr):return 'Réglages hydrauliques à revalider'
+    fresh=current28(state)
+    if fresh is None:return 'À calculer ou recalculer'
+    return 'Bilan compatible avec les entrées actuelles' if fresh[2][2]['État'].eq('OK').all() else 'Bilan partiellement résolu'
+
+
+def objective_counts32(rows):
+    defined=rows[rows['État objectif']!='Sans objectif']
+    return dict(available=int(rows[['Avant','Après']].notna().all(axis=1).sum()),defined=len(defined),met=int(defined['État objectif'].eq('Atteint').sum()),unmet=int(defined['État objectif'].eq('Non atteint').sum()),unknown=int(defined['État objectif'].eq('Non évaluable').sum()))
+
+
+def active_boundary32(settings,stage=None,use_boundary=False):
+    cfg=dict(settings or {})
+    if not use_boundary and stage is None:return {'mode':'terrain seul','stage':None,'rating':None}
+    mode=cfg.get('mode','normal') if use_boundary else 'cote'
+    return dict(cfg,mode=mode,stage=(float(cfg['stage']) if use_boundary else float(stage)) if mode=='cote' else None,rating=cfg.get('rating',[]) if mode=='tarage' else None)
+
+
+def replace_reach32(state,sections,source,reference='',aligned=False):
+    checked=validate_troncon(sections)
+    if aligned and not str(reference).strip():raise ValueError('Référentiel obligatoire.')
+    state['troncon11']=dict(sections=checked,source=str(source),reference=str(reference),aligned=bool(aligned))
+    morph25_invalidate(state)
+    for key in ('gis15','design23','morph25journal','morph25undo','axisdraft31','axisDraft31','gisDraft31'):
+        state.pop(key,None)
+    state['rev6']=int(state.get('rev6',0))+1
+
+
+def provenance28_32(state,record):
+    tr,geo,design,cfg,before,after=inputs28(state)
+    return dict(version=VERSION,build=build_id31(),perimetre='Tronçon longitudinal',moteur='V28 / V17',source=tr.get('source'),referentiel=tr.get('reference'),empreinte=reach_geometry_id(tr),signature_bilan=signature28(state,record),Q_amont_m3s=float(record['q']),condition_aval=active_boundary32(cfg,use_boundary=True),chainage='Axes SIG avant/après du reméandrage' if design is not None else 'PK du modèle hydraulique',PK_avant_m=[float(i['pk_m']) for i in before],PK_apres_m=[float(i['pk_m']) for i in after],sections=[i['section'] for i in before])
+
+
+def annotated28_32(frame,state,record):
+    meta=provenance28_32(state,record)
+    return frame.assign(**{'Périmètre':meta['perimetre'],'Moteur':meta['moteur'],'Chaînage':meta['chainage'],'Q amont comparaison (m³/s)':meta['Q_amont_m3s'],'Référentiel':meta['referentiel'],'Origine géométrie':meta['source'],'Condition aval':meta['condition_aval']['mode'],'Signature bilan':meta['signature_bilan']})
+
+
+def v32_tests():
+    rows=[]
+    def ck(name,v):rows.append({'Test':'V32 : '+name,'Réussi':bool(v)})
+    p,e=new_reach291();s=dict(project6=p,rev6=0,**e)
+    ck('état initial sans résultat',bilan_status32(s)=='À calculer ou recalculer')
+    result=calculate292(s);ck('état compatible après calcul',bilan_status32(s)=='Bilan compatible avec les entrées actuelles')
+    ck('dix états résolus',len(result[2])==10 and result[2]['État'].eq('OK').all())
+    ck('aucun objectif défini',objective_counts32(result[0])['defined']==0)
+    record=s['config28saved'][1];meta=provenance28_32(s,record)
+    ck('PK modèle avant et après identifiés',meta['PK_avant_m']==meta['PK_apres_m'] and meta['chainage']=='PK du modèle hydraulique')
+    ck('Q et signature ajoutés au CSV',annotated28_32(result[0],s,record)['Q amont comparaison (m³/s)'].eq(p['Q']).all() and len(meta['signature_bilan'])==64)
+    with pd.ExcelFile(io.BytesIO(export28(record,result,s))) as x:
+        ck('classeur V28 avec provenance',set(x.sheet_names)=={'Indicateurs','Sections','Hydraulique','Hypothèses','Provenance'})
+    p['Q']=6.;ck('changement Q invalide résultat',bilan_status32(s)=='À calculer ou recalculer');calculate292(s);ck('recalcul Q rétablit cohérence',bilan_status32(s)=='Bilan compatible avec les entrées actuelles' and s['config28saved'][1]['q']==6.)
+    tr=s['troncon11'];cfg=config17(tr['sections'],{'mode':'normal','stage':101.8,'rating':[(1,100.5),(10,102.)]})
+    ck('normal : cote et tarage inactifs',active_boundary32(cfg,use_boundary=True)['stage'] is None and active_boundary32(cfg,use_boundary=True)['rating'] is None)
+    ck('cote imposée exportée',active_boundary32(dict(cfg,mode='cote'),use_boundary=True)['stage']==101.8)
+    ck('surcharge 3D explicite',active_boundary32(cfg,101.4,False)['stage']==101.4 and active_boundary32(cfg,101.4,False)['mode']=='cote')
+    ck('terrain sans condition hydraulique',active_boundary32(cfg)['mode']=='terrain seul' and active_boundary32(cfg)['stage'] is None)
+    ck('tarage actif sans cote mémorisée',active_boundary32(dict(cfg,mode='tarage'),use_boundary=True)['rating']==cfg['rating'] and active_boundary32(dict(cfg,mode='tarage'),use_boundary=True)['stage'] is None)
+    p,e=territory22_example();s=dict(project6=p,rev6=0,**e);tr=s['troncon11'];geo=s['gis15']
+    meshes,hyd=build24(tr,geo,Q=p['Q'],settings=cfg,resolution=20,use_boundary=True)
+    with zipfile.ZipFile(io.BytesIO(mesh24_export(meshes,hyd,geo,None,p['Q'],None,cfg,20,True))) as z:
+        m=json.loads(z.read('metadata.json'));ck('ZIP normal : cote inactive séparée',m['cote_aval_m'] is None and m['reglages']['stage'] is None and m['reglages_memorises']['stage']==101.8)
+        ck('ZIP hydraulique présent et intact','hydraulique.csv' in z.namelist() and z.testzip() is None)
+    original=s['troncon11'];s['network29']=example29();net=s['network29']
+    try:replace_reach32(s,[],'invalide');ck('import invalide atomique',False)
+    except ValueError:ck('import invalide atomique',s['troncon11']==original and s['gis15']==geo)
+    replace_reach32(s,demo_troncon(),'Fictif · fichier renommé.csv')
+    ck('import retire SIG sans effacer réseau ni section locale','gis15' not in s and s['network29']==net and s['project6']==p)
+    ck('import conserve nature déclarée et repère à confirmer',s['troncon11']['source'].startswith('Fictif') and not s['troncon11']['aligned'])
+    raw=workspace_bytes(p,dict(project6=p));exact=raw+b' '*(12_000_000-len(raw))
+    ck('JSON sous la limite',read_workspace(exact[:-1])[0]==p)
+    ck('JSON à la limite exacte',read_workspace(exact)[0]==p)
+    try:read_workspace(exact+b' ');ck('JSON au-dessus de la limite refusé',False)
+    except ValueError:ck('JSON au-dessus de la limite refusé',True)
+    p,e=new_reach291();s=dict(project6=p,rev6=0,**e);tr=s['troncon11'];gid=reach_geometry_id(tr)
+    s['config17saved']=(gid,config17(tr['sections'],{'mode':'cote','stage':101.8,'factor':1.15}))
+    s['config28saved']=(gid,config28({'q':p['Q'],'targets':{'velocity':{'mode':'Maximum après','value':1.2}}}))
+    morph25_commit(s,morph25_preview(tr,morph25_params('Mouille',200,320,.3,.5,.8)))
+    pp,ex=read_workspace(workspace_bytes(p,s));ss=dict(project6=pp,rev6=0,**ex)
+    rr=calculate292(ss,'reuse');cc=ss['config17saved'][1];oo=ss['config28saved'][1]
+    ck('FR01 objectif cote et Manning après réouverture et recalcul',cc['stage']==101.8 and cc['factor']==1.15 and oo['targets']['velocity']['value']==1.2 and rr[2]['État'].eq('OK').all())
+    counts=objective_counts32(rr[0]);ck('un objectif défini effectivement compté',counts['defined']==1 and counts['met']+counts['unmet']+counts['unknown']==1)
+    p,e=territory22_example();s=dict(project6=p,rev6=0,**e);geo=s['gis15'];s['design23']=dict(base=geo['axis'],axis=design23_generate(geo['axis'],12.,2),name='Test distinct')
+    record=config28({'q':p['Q']});meta=provenance28_32(s,record);_,_,mm=geometry24_inputs(s['troncon11'],geo,s['design23'])
+    ck('PK avant et après distincts dans provenance V28',meta['chainage'].startswith('Axes SIG') and np.isclose(meta['PK_avant_m'][-1],mm['length0']) and np.isclose(meta['PK_apres_m'][-1],mm['length1']) and not np.isclose(mm['length0'],mm['length1']))
+    return pd.DataFrame(rows)
+
+
+def all_tests32():return pd.concat([all_tests31(),v32_tests()],ignore_index=True)

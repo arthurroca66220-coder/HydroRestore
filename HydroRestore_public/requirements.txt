@@ -1,5 +1,5 @@
 # Versions directes installées lors du run GitHub Actions 47883980817 (Python 3.12).
-# La V31 doit encore passer la recette avec cet environnement avant publication.
+# La V32 doit encore passer la recette avec cet environnement avant publication.
 streamlit==1.68.0
 numpy==2.5.5
 pandas==3.1.2
