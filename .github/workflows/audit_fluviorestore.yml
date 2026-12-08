@@ -2,7 +2,7 @@ name: Audit fonctionnel FluvioRestore
 
 'on':
   push:
-    branches: [main, recette-v31]
+    branches: [main, recette-v31, recette-v32]
     paths:
       - 'HydroRestore_public/**'
       - '.github/workflows/audit_fluviorestore.yml'
@@ -46,8 +46,9 @@ jobs:
 
 
           def test_scientific_suite():
-              run = getattr(c, 'all_tests31', None) or getattr(c, 'all_tests292', None) or getattr(c, 'all_tests291', None) or c.all_tests29
-              rows = run()
+              assert c.VERSION == '32.0'
+              rows = c.all_tests32()
+              assert len(rows) >= 504, 'Suite scientifique incomplète'
               rows.to_csv('qa_artifacts/tests_numeriques.csv', index=False)
               assert rows['Réussi'].all(), rows.loc[~rows['Réussi']].to_string(index=False)
 
@@ -190,6 +191,11 @@ jobs:
           def test_guides_cover_all_pages():
               assert set(PAGES) == set(ui.FICHES31)
               assert all('Données et unités' in ui.fiche31(p) for p in PAGES)
+              assert set(PAGES) == set(ui.LESSONS32)
+              assert len(set(map(ui.fiche_filename32, PAGES))) == 30
+              for p in PAGES:
+                  for heading, value in ui.lesson_sections32(p):
+                      assert heading in ui.fiche_html31(p) and value in ui.fiche31(p)
 
           def test_3d_default_wet():
               at = new_at('Vue 3D V24', 'gis')
@@ -268,6 +274,46 @@ jobs:
               clean(box.input('-1.40000,43.36000\n-1.40000,43.36100').run())
               by_label(at, 'Enregistrer ce chenal')
               assert len(at.session_state['network29']['edges']) == 1
+
+
+          def test_v32_banner_and_objectives_after_one_calculation():
+              at = open_demo()
+              click(at, 'flow22Évaluation V28')
+              click(at, 'quick291run')
+              def texts(at):
+                  return [str(getattr(x, 'value', '')) for k in ('caption','markdown') for x in at.get(k)]
+              assert any('État du bilan V28 : Bilan compatible avec les entrées actuelles' in t for t in texts(at)), texts(at)
+              assert not any('État du bilan V28 : À calculer ou recalculer' in t for t in texts(at))
+              assert not any(m.label.startswith('Objectifs ') for m in at.metric)
+              assert any(m.label == 'Sections-scénarios résolues' and str(m.value) == '10/10' for m in at.metric)
+              clean(at.number_input(key='quick292discharge').set_value(6.).run())
+              assert c.current28(at.session_state) is None
+              click(at, 'quick291run')
+              assert c.current28(at.session_state)[1]['q'] == 6.
+              assert any('État du bilan V28 : Bilan compatible avec les entrées actuelles' in t for t in texts(at))
+              assert c.current28(at.session_state)[2][2]['État'].eq('OK').all()
+
+
+          def test_v32_terrain_only_when_settings_stale():
+              at = new_at('Vue 3D V24', 'gis')
+              tr = at.session_state['troncon11']
+              at.session_state['config17saved'] = ('obsolete', c.config17(tr['sections'], {'mode':'cote', 'stage':101.8}))
+              clean(at.run())
+              assert at.button(key='v24compute').disabled
+              click(at, 'v32terrain')
+              meshes, hyd = at.session_state['mesh24result'][1]
+              assert hyd is None and all(len(m['faces']) and not len(m['waterfaces']) for m in meshes)
+              assert at.session_state['config17saved'][0] == 'obsolete'
+              assert at.radio(key='v32display').value == 'Profils et lignes d’eau (2D)'
+
+
+          def test_v32_library_selection_and_link():
+              at = new_at('Documentation', 'reach')
+              clean(at.selectbox(key='fiche31select').set_value('Morphologie V25').run())
+              assert any('Mouilles, radiers, bancs' in str(x.value) for x in at.markdown)
+              click(at, 'fiche31goto')
+              assert at.session_state['hr_page'] == 'Morphologie V25'
+
           PYTEST_EOF
           cat > qa_tests/test_fluvio_browser.py <<'PYTEST_EOF'
           import json
@@ -359,7 +405,7 @@ jobs:
                   for frame in page.frames:
                       try:
                           if button(frame, 'Ouvrir l’exemple sans SIG').is_visible():
-                              expect(frame.get_by_text('FluvioRestore V31.0 · build', exact=False).first).to_be_visible(timeout=30000)
+                              expect(frame.get_by_text('FluvioRestore V32.0 · build', exact=False).first).to_be_visible(timeout=30000)
                               check_page(frame)
                               return frame
                           wake = frame.get_by_role('button', name=re.compile('get this app back up', re.I)).first
@@ -377,7 +423,7 @@ jobs:
                   except PlaywrightError as error:
                       diagnostic.append({'url': frame.url, 'error': str(error)})
               (OUT / 'public_startup_diagnostic.json').write_text(json.dumps(diagnostic, ensure_ascii=False, indent=2), encoding='utf-8')
-              raise AssertionError('Application V31 introuvable dans la page et ses iframes : ' + json.dumps(diagnostic, ensure_ascii=False))
+              raise AssertionError('Application V32 introuvable dans la page et ses iframes : ' + json.dumps(diagnostic, ensure_ascii=False))
 
 
           def run_flow(browser, url, tag, restore=True):
@@ -413,6 +459,10 @@ jobs:
                       raise
                   button(scope, 'Calculer avant / après').click()
                   expect(scope.get_by_text('Sections-scénarios résolues', exact=True).first).to_be_visible(timeout=120000)
+                  expect(scope.get_by_text('10/10', exact=True).first).to_be_visible(timeout=30000)
+                  expect(scope.get_by_text('État du bilan V28 : Bilan compatible avec les entrées actuelles', exact=True)).to_be_visible(timeout=30000)
+                  expect(scope.get_by_text('État du bilan V28 : À calculer ou recalculer', exact=True)).to_have_count(0)
+                  expect(scope.get_by_text('Objectifs atteints', exact=True)).to_have_count(0)
                   capture(page, tag + '_05_resultats', scope)
                   button(scope, '06 · Rapport').click()
                   expect(button(scope, 'Sauvegarder le projet JSON complet')).to_be_visible(timeout=60000)
@@ -422,6 +472,11 @@ jobs:
                   item.value.save_as(str(path))
                   data = json.loads(path.read_text(encoding='utf-8'))
                   assert 'troncon11' in data, 'Le projet téléchargé ne contient pas le tronçon.'
+                  assert len(data['troncon11']['sections']) == 5
+                  assert data['version'] == '32.0' and data['project']['Q'] == 5.
+                  assert data['evaluation28']['q'] == 5. and data['hydraulique17']['mode'] == 'normal'
+                  if restore:
+                      assert any(x['avant'] != x['apres'] for x in data['troncon11']['sections']), 'La restauration n’est pas présente dans le JSON.'
                   capture(page, tag + '_06_sauvegarde', scope)
                   # Reopen through the actual upload widget, not a Python-only round trip.
                   button(scope, '01 · Créer / ouvrir').click()
